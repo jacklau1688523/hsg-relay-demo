@@ -450,6 +450,11 @@
         }
         .c1-group {border:1px solid #cad9ec;border-radius:9px;padding:14px;margin:12px 0;background:#f8fbff}
         .c1-group .c1-group {margin-left:16px;background:#fff}
+        .c1-group.is-folded,.c1-fn.is-folded {padding-bottom:8px}
+        .c1-fold {width:30px;height:30px;min-width:30px;padding:0;border:1px solid #cad9ec;border-radius:6px;background:#fff;color:#2361a6;font-size:16px;cursor:pointer;line-height:1}
+        .c1-fold:hover {background:#eaf2ff}
+        .c1-fold-summary {margin:5px 0 2px 38px;color:#61748f;font-size:12px;overflow-wrap:anywhere}
+        .c1-fold-tools {display:flex;gap:8px;justify-content:flex-end;margin:10px 0}
         .c1-join {display:flex;align-items:center;gap:10px;color:#2361a6;font-weight:700;margin:8px 0}
         .c1-join select {width:94px;min-width:94px;font-weight:700;color:#2361a6}
         .c1-paren {color:#2361a6;font-size:20px;font-weight:700;line-height:1}
@@ -571,7 +576,7 @@
             <section id="conditionView" class="panel">
                 <div class="rowbetween"><div><h2>① 全局准入条件：字段库 + 函数库</h2><div class="muted">每次 C1 判定都读取这棵条件树；表达式满足才继续后续准入校验，不满足即过滤当前合作方。支持嵌套 AND / OR。 每个连接符都可单独选择 AND / OR，系统会自动生成必要的括号组；也可点“（ ）括号分组”将两侧已有条件归组。</div><div class="muted">“币种准入”和“受益行国家准入”已按当前候选合作方查询详情中的准入规则。若只想让某个合作方执行一组额外条件，请在该子组选择“按合作方限定本组”；其他合作方会跳过本组，仍须通过各自的准入规则。</div></div><button type="button" class="btn secondary" onclick="c1LoadConditionRules()">↻ 刷新条件 / 字段库</button></div>
                 <div class="notice" style="margin-top:14px"><label style="display:flex;align-items:center;gap:9px;font-weight:600"><input id="c1AppetiteCheckEnabled" type="checkbox" checked style="width:auto">校验合作方准入规则</label><div class="muted" style="margin-top:5px">默认开启。关闭后跳过合作方准入规则匹配、个案审批和 MTD 校验；上方条件树仍执行，条件树引用的“币种准入”等字段也仍会参与判断。</div></div>
-                <div id="c1ConditionArea"><div id="c1ConditionTree"></div><button type="button" class="btn secondary tiny" onclick="c1CompileCondition()">校验并生成表达式</button><button id="c1FormatButton" type="button" class="btn secondary tiny" onclick="c1ToggleExpressionFormat()" disabled style="margin-left:8px">格式化</button><button type="button" class="btn secondary tiny" onclick="c1OpenExpressionImport()" style="margin-left:8px">从表达式还原</button><div id="c1Compiled" class="code" style="margin-top:10px">点击校验查看表达式</div></div>
+                <div id="c1ConditionArea"><div class="c1-fold-tools"><button type="button" class="btn secondary tiny" onclick="c1FoldAll(true)">全部收起</button><button type="button" class="btn secondary tiny" onclick="c1FoldAll(false)">全部展开</button></div><div id="c1ConditionTree"></div><button type="button" class="btn secondary tiny" onclick="c1CompileCondition()">校验并生成表达式</button><button id="c1FormatButton" type="button" class="btn secondary tiny" onclick="c1ToggleExpressionFormat()" disabled style="margin-left:8px">格式化</button><button type="button" class="btn secondary tiny" onclick="c1OpenExpressionImport()" style="margin-left:8px">从表达式还原</button><div id="c1Compiled" class="code" style="margin-top:10px">点击校验查看表达式</div></div>
                 <div id="c1ConditionError" class="err"></div><div id="c1ConditionGood" class="good"></div>
                 <details class="c1-required"><summary>准入规则校验开启时的必检清单</summary><div class="muted" style="margin-top:8px">开启合作方准入规则校验后，这些检查由执行器按命中规则执行，不随条件树节点增删。关闭开关后，规则匹配、个案审批和 MTD 校验一同跳过。</div><div id="c1RequiredList"></div></details>
                 <div class="actions" style="justify-content:flex-end;margin-top:22px"><button id="c1SaveButton" type="button" class="btn" onclick="c1SaveCondition()">保存条件配置</button></div>

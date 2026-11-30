@@ -5,6 +5,8 @@ let c1CompiledExpression = null;
 // 函数库数据（GET /function-metadata/available?ruleCode=C1）：受控取值路径、系统必检清单、可添加到条件的函数。
 // 打开页面和打开「添加函数」时读取；读取失败不影响字段条件的配置，函数条件显示为不可用并说明原因。
 let c1FunctionCatalog = null, c1FunctionCatalogError = '', c1FunctionTarget = null, c1FunctionDrafts = {}, c1FunctionResults = {};
+// 展开状态只在页面内保存，不写入条件 JSON，也不影响已校验的表达式。
+let c1FoldState = new WeakMap();
 const c1Operators = {EQ:'等于 =',NE:'不等于 ≠',IN:'属于 IN',GT:'大于 >',GTE:'大于等于 ≥',LT:'小于 <',LTE:'小于等于 ≤',CONTAINS:'包含 CONTAINS',NOT_CONTAINS:'不包含 NOT_CONTAINS'};
 const c1Sources = {CANDIDATE:'候选合作方',TRANSACTION:'本笔交易',CONTEXT:'规则上下文',FIELD:'元数据字段'};
 const c1Split = value => String(value||'').split(',').map(x=>x.trim()).filter(Boolean);
@@ -42,6 +44,7 @@ function c1InitCondition(json){
   let saved=null;
   try{saved=json?JSON.parse(json):null;}catch(_){saved=null;}
   c1ConditionTree=c1Normalize(saved||{logic:'AND',children:[c1DefaultLeaf()]});
+  c1FoldState=new WeakMap();
   c1RenderTree();
   $('c1ConditionError').textContent='';$('c1ConditionGood').textContent='';
 }
@@ -197,7 +200,8 @@ function c1RenderFunction(node,path){
   if(!fn)return c1RenderStaleFunction(node,path);
   const operators=fn.operators.length?fn.operators:['EQ','NE'];
   if(!operators.includes(node.operator))node.operator=operators[0];
-  return `<div class="c1-fn"><div class="c1-line"><span class="c1-fnname">ƒ <b>${esc(fn.functionName)}</b> <span class="muted">${esc(fn.functionCode)}</span>${c1UsageBadge(fn.usagePolicy)}</span>${c1OperatorControl({operators},node.operator,`c1Change('${path}','operator',this.value)`)}${c1ValueControl(fn,node.value,`c1Change('${path}','value',this.value)`)}<button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')" aria-label="删除函数条件">✕</button></div><div class="c1-args">${c1ArgumentControls(fn,node.arguments,code=>`oninput="c1SetArgument('${path}','${esc(code)}',this.value)"`,code=>`c1RemoveArgument('${path}','${esc(code)}')`,{source:code=>`c1SetArgumentSource('${path}','${esc(code)}',this.value)`})}</div><div class="muted">返回 ${esc(fn.returnType)} · 数据来源 ${esc(fn.dataSource||'—')}</div><div class="muted c1-summary">${c1FunctionSummary(fn,node)}</div></div>`;
+  const folded=c1FoldState.get(node)===true;
+  return `<div class="c1-fn${folded?' is-folded':''}"><div class="c1-line"><button type="button" class="c1-fold" data-c1-fold="${esc(path)}" aria-label="${folded?'展开':'收起'}函数参数：${esc(fn.functionName)}" aria-expanded="${!folded}" onclick="c1ToggleFold('${path}',this)">${folded?'▸':'▾'}</button><span class="c1-fnname">ƒ <b>${esc(fn.functionName)}</b> <span class="muted">${esc(fn.functionCode)}</span>${c1UsageBadge(fn.usagePolicy)}</span>${c1OperatorControl({operators},node.operator,`c1Change('${path}','operator',this.value)`)}${c1ValueControl(fn,node.value,`c1Change('${path}','value',this.value)`)}<button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')" aria-label="删除函数条件">✕</button></div><div class="c1-fold-summary" ${folded?'':'hidden'}>参数 ${fn.parameters.length} 项 · 返回 ${esc(fn.returnType)} · 来源 ${esc(fn.dataSource||'—')}</div><div class="c1-fn-body" ${folded?'hidden':''}><div class="c1-args">${c1ArgumentControls(fn,node.arguments,code=>`oninput="c1SetArgument('${path}','${esc(code)}',this.value)"`,code=>`c1RemoveArgument('${path}','${esc(code)}')`,{source:code=>`c1SetArgumentSource('${path}','${esc(code)}',this.value)`})}</div><div class="muted">返回 ${esc(fn.returnType)} · 数据来源 ${esc(fn.dataSource||'—')}</div><div class="muted c1-summary">${c1FunctionSummary(fn,node)}</div></div></div>`;
 }
 
 // ---------- 条件树 ----------
@@ -255,11 +259,30 @@ function c1ChangeJoin(path,index,nextLogic){
 }
 function c1RenderGroup(group,path,depth=0){
   const logic=group.logic==='OR'?'OR':'AND';group.logic=logic;
+  const folded=c1FoldState.get(group)===true;
   const scope=depth&&depth<=3&&providers.length?`<select aria-label="按合作方限定本组" title="其他合作方通过本组，选中合作方才检查本组条件" onchange="c1ScopeGroup('${path}',this.value)"><option value="">按合作方限定本组…</option>${providers.map(p=>`<option value="${esc(p.code)}">${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select>`:'';
-  const head=`<div class="c1-head"><strong>${depth?'子条件组':'根条件组'}（${group.children.length} 项）</strong><select aria-label="条件组关系" onchange="c1Change('${path}','logic',this.value)"><option value="AND" ${logic==='AND'?'selected':''}>全部满足 AND</option><option value="OR" ${logic==='OR'?'selected':''}>任一满足 OR</option></select>${scope}${depth?`<button type="button" class="btn secondary tiny" onclick="c1UnwrapGroup('${path}')">拆开括号</button><button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')">删除子组</button>`:''}</div>`;
+  const head=`<div class="c1-head"><button type="button" class="c1-fold" data-c1-fold="${esc(path)}" aria-label="${folded?'展开':'收起'}${depth?'子':'根'}条件组" aria-expanded="${!folded}" onclick="c1ToggleFold('${path}',this)">${folded?'▸':'▾'}</button><strong>${depth?'子条件组':'根条件组'}（${group.children.length} 项）</strong><select aria-label="条件组关系" onchange="c1Change('${path}','logic',this.value)"><option value="AND" ${logic==='AND'?'selected':''}>全部满足 AND</option><option value="OR" ${logic==='OR'?'selected':''}>任一满足 OR</option></select>${scope}${depth?`<button type="button" class="btn secondary tiny" onclick="c1UnwrapGroup('${path}')">拆开括号</button><button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')">删除子组</button>`:''}</div>`;
   // 嵌套的条件组排在前面，字段 / 函数条件排在后面，保持根条件组与子条件组的显示顺序稳定
   const body=group.children.map((child,i)=>`${i?`<div class="c1-join"><select aria-label="第 ${i} 个条件连接符" title="单独修改此连接符；其它关系自动保留在括号组中" onchange="c1ChangeJoin('${path}',${i},this.value)"><option value="AND" ${logic==='AND'?'selected':''}>AND</option><option value="OR" ${logic==='OR'?'selected':''}>OR</option></select><button type="button" class="btn secondary tiny" title="将连接符两侧的条件放入同一括号组" aria-label="将两侧条件用括号分组" onclick="c1WrapPair('${path}',${i})">（ ）括号分组</button></div>`:''}${c1IsGroup(child)?c1RenderGroup(child,path?path+'.'+i:String(i),depth+1):c1IsFunction(child)?c1RenderFunction(child,path?path+'.'+i:String(i)):c1RenderLeaf(child,path?path+'.'+i:String(i))}`).join('');
-  return `<div class="c1-group">${head}${depth?'<div class="c1-paren c1-paren-open">（</div>':''}${body}${depth?'<div class="c1-paren c1-paren-close">）</div>':''}<div class="actions"><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','leaf')">＋ 添加条件</button><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','group')">▧ 添加子条件组</button><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','function')">ƒ 添加函数</button></div></div>`;
+  const names=group.children.slice(0,3).map(child=>c1IsGroup(child)?'子条件组':c1IsFunction(child)?`ƒ ${c1FunctionName(child.functionCode)}`:c1Fields().find(f=>f.fieldCode===child.field)?.fieldName||child.field||'字段');
+  const summary=`<div class="c1-fold-summary" ${folded?'':'hidden'}>${esc(logic)} · ${esc(names.join('、'))}${group.children.length>3?' 等':''}</div>`;
+  return `<div class="c1-group${folded?' is-folded':''}">${head}${summary}<div class="c1-group-body" ${folded?'hidden':''}>${depth?'<div class="c1-paren c1-paren-open">（</div>':''}${body}${depth?'<div class="c1-paren c1-paren-close">）</div>':''}<div class="actions"><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','leaf')">＋ 添加条件</button><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','group')">▧ 添加子条件组</button><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','function')">ƒ 添加函数</button></div></div></div>`;
+}
+function c1ToggleFold(path,button){
+  const node=c1Node(path),folded=c1FoldState.get(node)!==true;
+  c1FoldState.set(node,folded);
+  const box=button.closest('.c1-group,.c1-fn');
+  box.classList.toggle('is-folded',folded);
+  box.querySelector(':scope > .c1-group-body, :scope > .c1-fn-body').hidden=folded;
+  box.querySelector(':scope > .c1-fold-summary').hidden=!folded;
+  button.textContent=folded?'▸':'▾';
+  button.setAttribute('aria-expanded',String(!folded));
+  button.setAttribute('aria-label',`${folded?'展开':'收起'}${c1IsGroup(node)?path?'子条件组':'根条件组':'函数参数：'+c1FunctionName(node.functionCode)}`);
+}
+function c1FoldAll(folded){
+  $('c1ConditionTree').querySelectorAll('button[data-c1-fold]').forEach(button=>{
+    if((button.getAttribute('aria-expanded')==='false')!==folded)c1ToggleFold(button.dataset.c1Fold,button);
+  });
 }
 function c1RenderTree(){
   c1Notices=[];
