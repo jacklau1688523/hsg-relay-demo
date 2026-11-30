@@ -40,6 +40,79 @@ function c1Normalize(node){
   else node.type='FIELD';
   return node;
 }
+// 预览 / 编辑两种状态：进入页面和保存后是预览态（条件树的控件和操作按钮保留但置灰），点「编辑」后才能操作；取消则还原为已保存的条件。
+// 右侧模拟校验面板不受这个状态影响。展开 / 收起只是查看方式，预览态下照常可用。
+let c1Editing = false, c1ConfigLoaded = false;
+function c1SetEditing(editing){
+  c1Editing=editing;
+  $('conditionView').classList.toggle('is-preview',!editing);
+  $('c1ModeBadge').textContent=editing?'编辑中':'预览';
+  $('c1ModeBadge').className='badge '+(editing?'fail':'pending');
+  $('c1EditButton').hidden=editing;
+  $('c1CancelButton').hidden=!editing;
+  // 保存按钮在预览态置灰；编辑态下由加载结果决定
+  $('c1SaveButton').disabled=!editing||!c1ConfigLoaded;
+  $('c1AppetiteCheckEnabled').disabled=!editing;
+  // 条件树重绘后按状态统一设置条件区控件的可用性（新增的节点也一样）：进入编辑态时重绘并恢复可用，回到预览态时置灰
+  if(editing)c1RenderTree();else c1ApplyPreviewState();
+}
+// 预览态：条件区里的下拉、输入框和操作按钮（添加 / 删除 / 括号 / 校验 / 还原 / 保存）全部置灰，展开 / 收起除外
+function c1ApplyPreviewState(){
+  const controls=$('c1ConditionArea').querySelectorAll('select,input,button');
+  if(c1Editing){
+    // 编辑态：「校验并生成表达式」「从表达式还原」在条件树容器之外，不会随重绘恢复，这里统一解除置灰；「格式化」由表达式状态决定
+    controls.forEach(el=>{el.disabled=false;});
+    $('c1FormatButton').disabled=!c1CompiledExpression;
+    return;
+  }
+  // 预览态：条件区里的下拉、输入框和操作按钮全部置灰，展开 / 收起和「格式化」除外
+  controls.forEach(el=>{if(el!==$('c1FormatButton')&&!el.classList.contains('c1-fold')&&!el.closest('.c1-fold-tools'))el.disabled=true;});
+}
+// 当前条件（含准入规则校验开关）是否与已保存的不同
+function c1IsDirty(){
+  const saved=c1Normalize(JSON.parse(JSON.stringify(c1SavedTree())));
+  return JSON.stringify(saved)!==JSON.stringify(c1ConditionTree)||$('c1AppetiteCheckEnabled').checked!==(c1ConditionConfig?.appetiteCheckEnabled!==false);
+}
+function c1SavedTree(){
+  let saved=null;
+  try{saved=c1ConditionConfig?.conditionJson?JSON.parse(c1ConditionConfig.conditionJson):null;}catch(_){saved=null;}
+  return saved||{logic:'AND',children:[c1DefaultLeaf()]};
+}
+function c1RestoreSaved(){
+  c1InitCondition(c1ConditionConfig?.conditionJson||null);
+  $('c1AppetiteCheckEnabled').checked=c1ConditionConfig?.appetiteCheckEnabled!==false;
+}
+function c1StartEditing(){
+  if(!c1ConditionConfig)return;
+  c1SetEditing(true);
+}
+function c1CancelEditing(){
+  if(c1IsDirty()&&!confirm('条件尚未保存，取消后将还原为已保存的条件。确定取消吗？'))return;
+  c1RestoreSaved();
+  c1SetEditing(false);
+  $('c1ConditionError').textContent='';$('c1ConditionGood').textContent='';
+  c1PreviewExpression();
+}
+// 预览态自动校验一次已保存的条件，只读展示表达式，不保存
+let c1PreviewRequest=0;
+async function c1PreviewExpression(){
+  const request=++c1PreviewRequest,box=$('c1Compiled');
+  c1CompiledExpression=null;
+  $('c1FormatButton').disabled=true;$('c1FormatButton').textContent='格式化';
+  box.classList.remove('formatted');
+  if(!c1ConditionConfig){box.textContent='';return;}
+  box.textContent='正在生成已保存条件的表达式…';
+  try{
+    const out=await api('/c1/condition/compile',{method:'POST',body:JSON.stringify({tree:c1ConditionTree})});
+    if(request!==c1PreviewRequest||c1Editing)return;
+    c1CompiledExpression=out.expression;
+    box.textContent=out.expression;
+    $('c1FormatButton').disabled=false;
+  }catch(error){
+    if(request!==c1PreviewRequest||c1Editing)return;
+    box.textContent=`已保存的条件按当前字段库 / 函数库不能执行：${error.message}`;
+  }
+}
 function c1InitCondition(json){
   let saved=null;
   try{saved=json?JSON.parse(json):null;}catch(_){saved=null;}
@@ -289,8 +362,9 @@ function c1RenderTree(){
   $('c1ConditionTree').innerHTML=c1RenderGroup(c1ConditionTree,'');
   c1Shown=[...new Set(c1Notices)];c1Notices=[];
   c1InvalidateExpression();
-  $('c1Compiled').textContent=(c1Shown.length?c1Shown.join('\n')+'\n':'')+'条件已修改，请重新校验';
+  $('c1Compiled').textContent=(c1Shown.length?c1Shown.join('\n')+'\n':'')+(c1Editing?'条件已修改，请重新校验':'预览中：点击「编辑」后才能修改条件');
   c1RenderRequired();
+  c1ApplyPreviewState();
 }
 // 系统必检清单：只读展示 C1 执行器在代码里强制执行的检查，不提供删除
 function c1RenderRequired(){
@@ -475,20 +549,23 @@ async function c1LoadConditionRules(){
    // 左侧是 C1 全局过滤条件，与右侧模拟选择及具体合作方准入规则相互独立
    await Promise.all([api('/c1/condition'),api('/field-metadata')]).then(([config,defs])=>{c1ConditionConfig=config;fieldDefs=defs;});
    await c1LoadFunctionCatalog();
-   c1InitCondition(c1ConditionConfig?.conditionJson||null);
-   $('c1AppetiteCheckEnabled').checked=c1ConditionConfig?.appetiteCheckEnabled!==false;
-   $('c1SaveButton').disabled=false;
-   $('c1SaveButton').textContent='保存 C1 准入条件';
-   $('c1SaveButton').title='';
-  }catch(error){$('c1ConditionError').textContent=error.message;}
+   c1RestoreSaved();
+  }catch(error){$('c1ConditionError').textContent=error.message;return;}
+  // 载入 / 刷新后回到预览态，右侧模拟面板不受影响
+  c1ConfigLoaded=true;
+  c1SetEditing(false);
+  c1PreviewExpression();
 }
-async function c1SaveCondition(){
+function c1SaveCondition(){
+  if(!c1Editing)return;
   $('c1ConditionError').textContent='';$('c1ConditionGood').textContent='';
-  try{
-   const saved=await api('/c1/condition',{method:'PUT',body:JSON.stringify({enabled:true,tree:c1ConditionTree,versionNo:c1ConditionConfig?.versionNo,appetiteCheckEnabled:$('c1AppetiteCheckEnabled').checked})});
-   c1ConditionConfig=saved;
-   $('c1ConditionGood').textContent=`C1 全局准入条件已保存 · 版本 ${saved.versionNo}`;
-  }catch(error){$('c1ConditionError').textContent=error.message;}
+  (async()=>{try{
+    const saved=await api('/c1/condition',{method:'PUT',body:JSON.stringify({enabled:true,tree:c1ConditionTree,versionNo:c1ConditionConfig?.versionNo,appetiteCheckEnabled:$('c1AppetiteCheckEnabled').checked})});
+    c1ConditionConfig=saved;
+    c1SetEditing(false);
+    $('c1ConditionGood').textContent=`C1 全局准入条件已保存 · 版本 ${saved.versionNo}`;
+    c1PreviewExpression();
+  }catch(error){$('c1ConditionError').textContent=error.message;}})();
 }
 
 // ---------- 「添加函数」选择器 ----------
