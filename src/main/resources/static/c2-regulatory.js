@@ -1,5 +1,5 @@
 'use strict';
-// 监管路由规则：列表、筛选、启停和删除。新增 / 编辑（适用范围、能力标签、附加触发条件）在独立页面 /c2-regulatory-edit.html；
+// 监管路由规则：列表、筛选、启停和删除。新增 / 编辑在当前页弹窗中打开共用表单。
 // 共用的接口、字典和展示规则在 c2-regulatory-common.js（须先引入）。
 const state = {rules: [], busy: false};
 
@@ -27,7 +27,7 @@ function render() {
             : '<span class="muted">无 · 落在适用范围内即触发</span>';
         const period = `${c2Esc(c2ShowTime(r.effectiveFrom))} 起<br>${r.effectiveTo ? c2ShowTime(r.effectiveTo) + ' 止' : '<span class="muted">长期有效</span>'}${validity ? `<br><span class="badge ${validity[0]}">${validity[1]}</span>` : ''}`;
         const tags = c2SortedTags(r.requirement.requiredTags).map(tag => `<span class="tagchip" title="${c2Esc(c2TagName(tag))}">${c2Esc(tag)}</span>`).join('');
-        return `<tr><td class="wrap"><b>${c2Esc(r.ruleId)}</b><br><div class="celltext">${c2Esc(r.ruleName)}</div></td><td class="wrap">${scope}</td><td class="wrap">${condition}</td><td class="tags-cell"><div class="celltext">${tags}</div></td><td>${period}</td><td>${r.enabled ? '<span class="dot"></span>启用' : '停用'}</td><td>v${r.versionNo}</td><td class="nowrap"><a class="btn secondary tiny" href="/c2-regulatory-edit.html?rule=${code}">编辑</a><button type="button" class="btn secondary tiny" data-toggle="${code}">${r.enabled ? '停用' : '启用'}</button><button type="button" class="btn secondary tiny" data-delete="${code}">删除</button></td></tr>`;
+        return `<tr><td class="wrap"><b>${c2Esc(r.ruleId)}</b><br><div class="celltext">${c2Esc(r.ruleName)}</div></td><td class="wrap">${scope}</td><td class="wrap">${condition}</td><td class="tags-cell"><div class="celltext">${tags}</div></td><td>${period}</td><td>${r.enabled ? '<span class="dot"></span>启用' : '停用'}</td><td>v${r.versionNo}</td><td class="nowrap"><button type="button" class="btn secondary tiny" data-edit="${code}">编辑</button><button type="button" class="btn secondary tiny" data-toggle="${code}">${r.enabled ? '停用' : '启用'}</button><button type="button" class="btn secondary tiny" data-delete="${code}">删除</button></td></tr>`;
     }).join('') || `<tr><td colspan="8">${state.rules.length ? '没有符合筛选条件的监管规则' : '暂无监管规则，点击右上角「新增监管规则」创建'}</td></tr>`;
     // 当前生效：启用且在有效期内
     const metrics = [
@@ -80,14 +80,45 @@ async function remove(rule) {
     }
 }
 
+function openRuleModal(ruleId = null) {
+    const modal = c2$('ruleModal'), frame = c2$('ruleModalFrame');
+    c2$('ruleModalTitle').textContent = ruleId ? `编辑监管规则 · ${ruleId}` : '新增监管规则';
+    frame.src = `/c2-regulatory-edit.html?embedded=1${ruleId ? `&rule=${encodeURIComponent(ruleId)}` : ''}`;
+    modal.classList.add('show');
+    modal.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('regulatory-modal-open');
+    c2$('ruleModalClose').focus();
+}
+function closeRuleModal() {
+    const modal = c2$('ruleModal');
+    if (!modal.classList.contains('show')) return;
+    modal.classList.remove('show');
+    modal.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('regulatory-modal-open');
+    c2$('ruleModalFrame').removeAttribute('src');
+    c2$('new').focus();
+}
+c2$('new').onclick = () => openRuleModal();
+c2$('ruleModalClose').onclick = closeRuleModal;
+c2$('ruleModal').addEventListener('click', e => { if (e.target === c2$('ruleModal')) closeRuleModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeRuleModal(); });
+window.addEventListener('message', async e => {
+    if (e.origin !== location.origin || e.source !== c2$('ruleModalFrame').contentWindow || !e.data || !['regulatory-rule-close', 'regulatory-rule-saved'].includes(e.data.type)) return;
+    if (e.data.type === 'regulatory-rule-close') { closeRuleModal(); return; }
+    const ruleId = String(e.data.ruleId || '');
+    closeRuleModal();
+    try { await reload(); c2$('pageNote').textContent = `已保存监管规则 ${ruleId}。`; }
+    catch (error) { c2$('pageError').textContent = `规则已保存，列表刷新失败：${error.message}`; }
+});
 c2$('refresh').onclick = () => reload().catch(e => c2$('pageError').textContent = e.message);
 c2$('query').onclick = render;
 c2$('search').oninput = render;
 for (const id of ['filterCurrency', 'filterStatus', 'filterTrigger']) c2$(id).onchange = render;
 c2$('rows').onclick = async e => {
-    const button = e.target.closest('[data-toggle], [data-delete]');
+    const button = e.target.closest('[data-edit], [data-toggle], [data-delete]');
     // 确认框关闭后请求仍在进行时列表行还未刷新：忽略重复点击
     if (!button || state.busy) return;
+    if (button.dataset.edit) { openRuleModal(decodeURIComponent(button.dataset.edit)); return; }
     state.busy = true;
     try {
         const rule = state.rules.find(r => r.ruleId === decodeURIComponent(button.dataset.toggle || button.dataset.delete));

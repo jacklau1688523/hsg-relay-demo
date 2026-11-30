@@ -1,4 +1,15 @@
 'use strict';
+const embeddedRegulatoryEditor = new URLSearchParams(location.search).get('embedded') === '1' && window.parent !== window;
+if (embeddedRegulatoryEditor) {
+    document.body.classList.add('embedded-regulatory-editor');
+    document.getElementById('cancel').addEventListener('click', event => {
+        event.preventDefault();
+        window.parent.postMessage({type: 'regulatory-rule-close'}, location.origin);
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') window.parent.postMessage({type: 'regulatory-rule-close'}, location.origin);
+    });
+}
 // 监管路由规则新增 / 编辑：/c2-regulatory-edit.html 为新增，/c2-regulatory-edit.html?rule=规则编码 为编辑。
 // 适用范围、能力标签、附加触发条件（按字段库构建的条件树）和备注在同一个表单里，一次提交、一个版本。
 // 列表在 /c2-regulatory.html；共用的接口与字典在 c2-regulatory-common.js（须先引入）。
@@ -369,10 +380,11 @@ c2$('ruleForm').onsubmit = async e => {
         const saved = await c2Api('/regulatory-rules', {method: 'POST', body: JSON.stringify(inData)});
         c2MarkChanged();
         // 新增成功后地址栏换成编辑地址：刷新、后退再进来都是编辑这条规则
-        if (creating) history.replaceState(null, '', `/c2-regulatory-edit.html?rule=${encodeURIComponent(saved.ruleId)}`);
+        if (creating && !embeddedRegulatoryEditor) history.replaceState(null, '', `/c2-regulatory-edit.html?rule=${encodeURIComponent(saved.ruleId)}`);
         state.ruleId = saved.ruleId;
         fill(saved);
         c2$('formGood').textContent = `已保存监管规则 ${saved.ruleId}，版本 ${saved.versionNo}。${saved.triggerText ? `附加触发条件：${saved.triggerText}。` : ''}${saved.enabled ? '' : '规则已停用，C2 判定不执行。'}可在「C2 合规限制」页模拟验证。`;
+        if (embeddedRegulatoryEditor) window.parent.postMessage({type: 'regulatory-rule-saved', ruleId: saved.ruleId}, location.origin);
     } catch (e) {
         c2$('formError').textContent = e.message;
     } finally {

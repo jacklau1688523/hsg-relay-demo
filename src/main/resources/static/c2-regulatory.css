@@ -147,6 +147,17 @@ a.btn {
 }
 
 /* ---- 新增 / 编辑页：左表单、右侧预览与说明 ---- */
+.regulatory-modal-open { overflow: hidden; }
+.regulatory-modalback { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; padding: 18px; background: #0b213a99; }
+.regulatory-modalback.show { display: flex; }
+.regulatory-modal { width: min(1420px, 100%); height: min(92vh, 1100px); min-height: 360px; display: flex; flex-direction: column; overflow: hidden; border-radius: 12px; background: #f4f7fb; box-shadow: 0 22px 70px #0004; }
+.regulatory-modalbar { min-height: 58px; padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: white; border-bottom: 1px solid #e5eaf2; color: #172844; font-weight: 750; }
+.regulatory-modal iframe { width: 100%; min-height: 0; flex: 1; border: 0; background: #f4f7fb; }
+.embedded-regulatory-editor .sidebar, .embedded-regulatory-editor .top, .embedded-regulatory-editor .toplinks, .embedded-regulatory-editor .page-intro .actions, .embedded-regulatory-editor .footer { display: none !important; }
+.embedded-regulatory-editor .shell { display: block; }
+.embedded-regulatory-editor .content { max-width: none; padding: 18px; }
+.embedded-regulatory-editor .page-intro { margin-bottom: 12px; }
+.embedded-regulatory-editor .rightPanel { top: 0; }
 .rule-grid {
     display: grid;
     grid-template-columns:minmax(0, 1fr) 330px;

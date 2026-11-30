@@ -49,7 +49,7 @@
             <div class="panel">
                 <div class="rulebar"><h2 style="margin:0">监管规则列表</h2>
                     <div class="actions">
-                        <a class="btn" href="/c2-regulatory-edit.html" id="new">＋ 新增监管规则</a>
+                        <button type="button" class="btn" id="new">＋ 新增监管规则</button>
                         <button type="button" class="btn secondary" id="refresh">↻ 刷新</button>
                     </div>
                 </div>
@@ -94,6 +94,12 @@
             <div class="footer">HSG RELAY · 全局监管路由规则 · 非生产环境</div>
         </div>
     </main>
+</div>
+<div class="regulatory-modalback" id="ruleModal" aria-hidden="true">
+    <div class="regulatory-modal" role="dialog" aria-modal="true" aria-label="监管路由规则配置">
+        <div class="regulatory-modalbar"><span id="ruleModalTitle">监管路由规则</span><button type="button" class="btn secondary tiny" id="ruleModalClose" aria-label="关闭弹窗">✕ 关闭</button></div>
+        <iframe id="ruleModalFrame" title="监管路由规则表单"></iframe>
+    </div>
 </div>
 <script src="/c2-regulatory-common.js"></script>
 <script src="/c2-regulatory.js"></script>
