@@ -11,10 +11,10 @@
  *   editor.get()                      当前的条件树（根条件组）
  *   editor.set(tree)                  载入条件树并重绘
  *   editor.setSources({fields, catalog})  更新字段清单 / 函数目录（规则发布后元数据可能变化）
- *   editor.summary(tree)              可读文本，例如 (delayBusinessDays = 0)
+ *   editor.summary(tree)              可读文本，例如 (delayBusinessDays 等于 = 0)
  *   editor.isValid()                  页面级完整性：字段、函数、必填参数都已填写（结构是否合法仍以服务端校验为准）
  *
- * 依赖页面全局的 esc（HTML 转义）。
+ * 依赖页面全局的 esc（HTML 转义）和 operator-labels.js 的 operatorLabel / operatorOptionHtml（运算符显示为中文，节点里保存的仍是枚举编码）。
  */
 function createConditionEditor(options) {
     const container = typeof options.container === 'string' ? document.getElementById(options.container) : options.container;
@@ -141,8 +141,8 @@ function createConditionEditor(options) {
         const operators = operatorsOf(field);
         if (!operators.includes(node.operator)) node.operator = operators[0] || 'EQ';
         const values = node.operator !== 'IN' ? fieldOptions(field) : [];
-        if (node.operator === 'IN') return `<div class="c5e-line"><select aria-label="条件字段" data-key="field" data-path="${path}">${list.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === field.fieldCode ? 'selected' : ''}>${esc(x.fieldName)}</option>`).join('')}</select><select aria-label="比较方式" data-key="operator" data-path="${path}">${operators.map(op => `<option value="${esc(op)}" ${op === node.operator ? 'selected' : ''}>${esc(op)}</option>`).join('')}</select><input aria-label="条件值" placeholder="用逗号分隔多个值" data-key="value" data-path="${path}" data-live="1" value="${esc(node.value)}"><button type="button" class="btn secondary tiny" data-act="remove" data-path="${path}" aria-label="删除条件">✕</button></div>`;
-        return `<div class="c5e-line"><select aria-label="条件字段" data-key="field" data-path="${path}">${list.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === field.fieldCode ? 'selected' : ''}>${esc(x.fieldName)}</option>`).join('')}</select><select aria-label="比较方式" data-key="operator" data-path="${path}">${operators.map(op => `<option value="${esc(op)}" ${op === node.operator ? 'selected' : ''}>${esc(op)}</option>`).join('')}</select>${valueControl(node, path, values, field.dataType === 'BOOLEAN' ? 'boolean' : field.dataType === 'DATE' ? 'date' : ['INTEGER', 'DECIMAL'].includes(field.dataType) ? 'number' : 'text')}<button type="button" class="btn secondary tiny" data-act="remove" data-path="${path}" aria-label="删除条件">✕</button></div>`;
+        if (node.operator === 'IN') return `<div class="c5e-line"><select aria-label="条件字段" data-key="field" data-path="${path}">${list.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === field.fieldCode ? 'selected' : ''}>${esc(x.fieldName)}</option>`).join('')}</select><select aria-label="比较方式" data-key="operator" data-path="${path}">${operatorOptionHtml(operators, node.operator)}</select><input aria-label="条件值" placeholder="用逗号分隔多个值" data-key="value" data-path="${path}" data-live="1" value="${esc(node.value)}"><button type="button" class="btn secondary tiny" data-act="remove" data-path="${path}" aria-label="删除条件">✕</button></div>`;
+        return `<div class="c5e-line"><select aria-label="条件字段" data-key="field" data-path="${path}">${list.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === field.fieldCode ? 'selected' : ''}>${esc(x.fieldName)}</option>`).join('')}</select><select aria-label="比较方式" data-key="operator" data-path="${path}">${operatorOptionHtml(operators, node.operator)}</select>${valueControl(node, path, values, field.dataType === 'BOOLEAN' ? 'boolean' : field.dataType === 'DATE' ? 'date' : ['INTEGER', 'DECIMAL'].includes(field.dataType) ? 'number' : 'text')}<button type="button" class="btn secondary tiny" data-act="remove" data-path="${path}" aria-label="删除条件">✕</button></div>`;
     }
     function renderFunction(node, path) {
         const list = functions();
@@ -152,7 +152,7 @@ function createConditionEditor(options) {
         const operators = fn.operators && fn.operators.length ? fn.operators : ['EQ', 'NE'];
         if (!operators.includes(node.operator)) node.operator = operators[0];
         const control = fn.returnType === 'BOOLEAN' ? 'boolean' : ['INTEGER', 'DECIMAL'].includes(fn.returnType) ? 'number' : 'text';
-        return `<div class="c5e-fn"><div class="c5e-line"><span class="c5e-fnname">ƒ</span><select aria-label="函数" data-key="functionCode" data-path="${path}">${list.map(x => `<option value="${esc(x.functionCode)}" ${x.functionCode === fn.functionCode ? 'selected' : ''}>${esc(x.functionName)}（${esc(x.functionCode)}）</option>`).join('')}</select><select aria-label="比较方式" data-key="operator" data-path="${path}">${operators.map(op => `<option value="${esc(op)}" ${op === node.operator ? 'selected' : ''}>${esc(op)}</option>`).join('')}</select>${valueControl(node, path, [], control)}<button type="button" class="btn secondary tiny" data-act="remove" data-path="${path}" aria-label="删除条件">✕</button></div>`
+        return `<div class="c5e-fn"><div class="c5e-line"><span class="c5e-fnname">ƒ</span><select aria-label="函数" data-key="functionCode" data-path="${path}">${list.map(x => `<option value="${esc(x.functionCode)}" ${x.functionCode === fn.functionCode ? 'selected' : ''}>${esc(x.functionName)}（${esc(x.functionCode)}）</option>`).join('')}</select><select aria-label="比较方式" data-key="operator" data-path="${path}">${operatorOptionHtml(operators, node.operator)}</select>${valueControl(node, path, [], control)}<button type="button" class="btn secondary tiny" data-act="remove" data-path="${path}" aria-label="删除条件">✕</button></div>`
             + `<div class="c5e-args">${(fn.parameters || []).map(p => argumentControl(fn, node, path, p)).join('') || '<div class="muted">该函数没有参数</div>'}</div>`
             + `<div class="muted">返回 ${esc(fn.returnType)} · 来源 ${esc(fn.dataSource || '—')}${fn.usagePolicy === 'REQUIRED' ? ' · 系统必检' : ''}</div></div>`;
     }
@@ -221,11 +221,11 @@ function createConditionEditor(options) {
         if (isGroup(node)) return `(${node.children.map(summarize).join(node.logic === 'OR' ? ' OR ' : ' AND ')})`;
         if (isFunction(node)) {
             const fn = functions().find(x => x.functionCode === node.functionCode);
-            return `${fn ? fn.functionName : node.functionCode || '（未选择函数）'}(${Object.keys(node.arguments || {}).map(code => `${code}=${show(node.arguments[code])}`).join(', ')}) ${node.operator || ''} ${show(node.value)}`;
+            return `${fn ? fn.functionName : node.functionCode || '（未选择函数）'}(${Object.keys(node.arguments || {}).map(code => `${code}=${show(node.arguments[code])}`).join(', ')}) ${operatorLabel(node.operator)} ${show(node.value)}`;
         }
         const field = fieldDef(node.field);
         const value = field && field.dataType === 'BOOLEAN' ? show(node.value) : show(node.value);
-        return `${field ? field.fieldName : node.field || '（未选择字段）'} ${node.operator || ''} ${value}`;
+        return `${field ? field.fieldName : node.field || '（未选择字段）'} ${operatorLabel(node.operator)} ${value}`;
     }
 
     // ---------- 对外 ----------

@@ -83,7 +83,7 @@ el('reload').onclick = () => loadConfig().catch(e => el('configMessage').textCon
 function condText(n) {
     if (!n) return '—';
     if (Array.isArray(n.children) && n.children.length) return '(' + n.children.map(condText).join(n.operator === 'OR' ? ' 或 ' : ' 且 ') + ')';
-    return n.field ? [n.field, n.operator, String(n.value ?? '')].join(' ') : '—';
+    return n.field ? [n.field, operatorLabel(n.operator), String(n.value ?? '')].join(' ') : '—';
 }
 
 async function loadRulesSummary() {

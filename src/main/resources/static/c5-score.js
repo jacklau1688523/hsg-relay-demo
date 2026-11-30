@@ -136,8 +136,8 @@ function scoreText(node) {
     if (!node) return '—';
     const field = score.fields.find(f => f.fieldCode === node.field);
     if (Array.isArray(node.children)) return `(${node.children.map(scoreText).join(node.logic === 'OR' ? ' 或 ' : ' 且 ')})`;
-    if (node.functionCode) return `${node.functionCode}(${Object.keys(node.arguments || {}).map(k => `${k}=${node.arguments[k]}`).join(', ')}) ${node.operator || ''} ${node.value ?? ''}`;
-    return `${field ? field.fieldName : node.field || '—'} ${node.operator || ''} ${node.value ?? ''}`;
+    if (node.functionCode) return `${node.functionCode}(${Object.keys(node.arguments || {}).map(k => `${k}=${node.arguments[k]}`).join(', ')}) ${operatorLabel(node.operator)} ${node.value ?? ''}`;
+    return `${field ? field.fieldName : node.field || '—'} ${operatorLabel(node.operator)} ${node.value ?? ''}`;
 }
 async function scoreLoadAudits() {
     try {

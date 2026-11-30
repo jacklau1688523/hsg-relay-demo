@@ -2,7 +2,7 @@
 let c2ConditionTree = null;
 
 let c2CondFields = [], c2CondVersion = null;
-const c2CondOperators = {EQ:'等于 =',NE:'不等于 ≠',IN:'属于 IN',GT:'大于 >',GTE:'大于等于 ≥',LT:'小于 <',LTE:'小于等于 ≤'};
+// 比较运算符的显示文案统一取自 operator-labels.js（下拉 option 的 value 仍是枚举编码）
 const c2CondSplit = value => String(value||'').split(',').map(x=>x.trim()).filter(Boolean);
 // 可选字段完全由元数据中心决定：已启用且适用规则含 C2 的字段全部进入下拉，运算符和可选值随字段定义走
 function c2CondAvailableFields(){return c2CondFields.filter(f=>f.enabled&&c2CondSplit(f.allowedRules).includes('C2'));}
@@ -35,7 +35,7 @@ function c2CondRenderLeaf(node,path){
  if(stale)c2CondNotices.push(`字段 ${f.fieldName} 的条件值「${current}」不在元数据中心当前可选值中，请重新选择`);
  const listed=stale?[current,...values]:values;
  const control=values.length?`<select aria-label="条件值" onchange="c2CondChange('${path}','value',this.value)">${listed.map(v=>`<option value="${c2Esc(v)}" ${v===current?'selected':''}>${c2Esc(v)}${stale&&v===current?'（已不在可选值中）':''}</option>`).join('')}</select>`:`<input aria-label="条件值" value="${c2Esc(node.value)}" placeholder="${node.operator==='IN'?'多个值用逗号分隔':'输入条件值'}" oninput="c2CondChange('${path}','value',this.value)" ${['DECIMAL','INTEGER'].includes(f.dataType)?'type="number" step="any"':''}>`;
- return `<div class="c1-line"><select aria-label="条件字段" onchange="c2CondChange('${path}','field',this.value)">${fields.map(x=>`<option value="${c2Esc(x.fieldCode)}" ${x.fieldCode===node.field?'selected':''}>${c2Esc(x.fieldName)}</option>`).join('')}</select><select aria-label="比较方式" onchange="c2CondChange('${path}','operator',this.value)">${ops.map(op=>`<option value="${c2Esc(op)}" ${op===node.operator?'selected':''}>${c2Esc(c2CondOperators[op]||op)}</option>`).join('')}</select>${control}<button type="button" class="btn secondary tiny" onclick="c2CondRemove('${path}')">✕</button></div>`;
+ return `<div class="c1-line"><select aria-label="条件字段" onchange="c2CondChange('${path}','field',this.value)">${fields.map(x=>`<option value="${c2Esc(x.fieldCode)}" ${x.fieldCode===node.field?'selected':''}>${c2Esc(x.fieldName)}</option>`).join('')}</select><select aria-label="比较方式" onchange="c2CondChange('${path}','operator',this.value)">${operatorOptionHtml(ops,node.operator)}</select>${control}<button type="button" class="btn secondary tiny" onclick="c2CondRemove('${path}')">✕</button></div>`;
 }
 function c2CondRenderGroup(group,path,depth=0){
  const logic=group.logic==='OR'?'OR':'AND';group.logic=logic;

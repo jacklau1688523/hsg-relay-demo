@@ -9,8 +9,8 @@ const state = {
     // shown：编辑器里的提示（被替换的失效字段 / 运算符、不在可选值中的条件值）；expression：最近一次校验生成的表达式
     tree: null, edited: false, substituted: false, shown: [], expression: null
 };
-const operators = {EQ: '等于 =', NE: '不等于 ≠', IN: '属于 IN', GT: '大于 >', GTE: '大于等于 ≥', LT: '小于 <', LTE: '小于等于 ≤'};
-const symbols = {EQ: '=', NE: '≠', GT: '>', GTE: '≥', LT: '<', LTE: '≤'};
+// 比较运算符的显示文案统一取自 operator-labels.js：下拉选项用中文描述，规则预览用符号
+const operators = OPERATOR_LABELS, symbols = OPERATOR_SYMBOLS;
 
 // ---- 表单 ----
 /** 新增时的默认编码：列表里还没有的最小 REG-00N */
@@ -223,7 +223,7 @@ function renderLeaf(node, path, notices) {
     const control = values.length
         ? `<select aria-label="条件值" ${change}>${listed.map(v => `<option value="${c2Esc(v)}" ${v === current ? 'selected' : ''}>${c2Esc(v)}${stale && v === current ? '（已不在可选值中）' : ''}</option>`).join('')}</select>`
         : `<input aria-label="条件值" value="${c2Esc(node.value)}" placeholder="${node.operator === 'IN' ? '多个值用逗号分隔' : '输入条件值'}" oninput="changeNode('${path}','value',this.value)" ${['DECIMAL', 'INTEGER'].includes(f.dataType) ? 'type="number" step="any"' : ''}>`;
-    return `<div class="c2-line"><select aria-label="条件字段" onchange="changeNode('${path}','field',this.value)">${fields.map(x => `<option value="${c2Esc(x.fieldCode)}" ${x.fieldCode === node.field ? 'selected' : ''}>${c2Esc(x.fieldName)}</option>`).join('')}</select><select aria-label="比较方式" onchange="changeNode('${path}','operator',this.value)">${f.operators.map(op => `<option value="${c2Esc(op)}" ${op === node.operator ? 'selected' : ''}>${c2Esc(operators[op] || op)}</option>`).join('')}</select>${control}<button type="button" class="btn secondary tiny" onclick="removeNode('${path}')" aria-label="删除此条件">✕</button></div>`;
+    return `<div class="c2-line"><select aria-label="条件字段" onchange="changeNode('${path}','field',this.value)">${fields.map(x => `<option value="${c2Esc(x.fieldCode)}" ${x.fieldCode === node.field ? 'selected' : ''}>${c2Esc(x.fieldName)}</option>`).join('')}</select><select aria-label="比较方式" onchange="changeNode('${path}','operator',this.value)">${operatorOptionHtml(f.operators, node.operator)}</select>${control}<button type="button" class="btn secondary tiny" onclick="removeNode('${path}')" aria-label="删除此条件">✕</button></div>`;
 }
 
 function renderGroup(group, path, depth, notices) {

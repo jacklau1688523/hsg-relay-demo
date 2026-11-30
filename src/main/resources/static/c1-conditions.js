@@ -7,7 +7,7 @@ let c1CompiledExpression = null;
 let c1FunctionCatalog = null, c1FunctionCatalogError = '', c1FunctionTarget = null, c1FunctionDrafts = {}, c1FunctionResults = {};
 // 展开状态只在页面内保存，不写入条件 JSON，也不影响已校验的表达式。
 let c1FoldState = new WeakMap();
-const c1Operators = {EQ:'等于 =',NE:'不等于 ≠',IN:'属于 IN',GT:'大于 >',GTE:'大于等于 ≥',LT:'小于 <',LTE:'小于等于 ≤',CONTAINS:'包含 CONTAINS',NOT_CONTAINS:'不包含 NOT_CONTAINS'};
+// 比较运算符的显示文案统一取自 operator-labels.js（下拉 option 的 value 仍是枚举编码）
 const c1Sources = {CANDIDATE:'候选合作方',TRANSACTION:'本笔交易',CONTEXT:'规则上下文',FIELD:'元数据字段'};
 const c1Split = value => String(value||'').split(',').map(x=>x.trim()).filter(Boolean);
 // 节点类型与服务端一致：有子条件的是条件组 GROUP；带 functionCode 的是函数条件 FUNCTION；其余是字段条件 FIELD。
@@ -177,7 +177,7 @@ function c1RenderLeaf(node,path){
   if(stale)c1Notices.push(`字段 ${f.fieldName} 的条件值「${current}」不在元数据中心当前可选值中，请重新选择`);
   const listed=stale?[current,...values]:values;
   const control=values.length?`<select aria-label="条件值" onchange="c1Change('${path}','value',this.value)">${listed.map(v=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(v)}${stale&&v===current?'（已不在可选值中）':''}</option>`).join('')}</select>`:`<input aria-label="条件值" value="${esc(node.value)}" placeholder="${node.operator==='IN'?'多个值用逗号分隔':f.dataType==='STRING_SET'?'输入要判断的单个元素，如客户编号':'输入条件值'}" oninput="c1Change('${path}','value',this.value)" ${['DECIMAL','INTEGER'].includes(f.dataType)?'type="number" step="any"':''}>`;
-  return `<div class="c1-line"><select aria-label="条件字段" onchange="c1Change('${path}','field',this.value)">${fields.map(x=>`<option value="${esc(x.fieldCode)}" ${x.fieldCode===node.field?'selected':''}>${esc(c1FieldLabel(x))}</option>`).join('')}</select><select aria-label="比较方式" onchange="c1Change('${path}','operator',this.value)">${ops.map(op=>`<option value="${esc(op)}" ${op===node.operator?'selected':''}>${esc(c1Operators[op]||op)}</option>`).join('')}</select>${control}<button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')" aria-label="删除条件">✕</button></div>`;
+  return `<div class="c1-line"><select aria-label="条件字段" onchange="c1Change('${path}','field',this.value)">${fields.map(x=>`<option value="${esc(x.fieldCode)}" ${x.fieldCode===node.field?'selected':''}>${esc(c1FieldLabel(x))}</option>`).join('')}</select><select aria-label="比较方式" onchange="c1Change('${path}','operator',this.value)">${operatorOptionHtml(ops,node.operator)}</select>${control}<button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')" aria-label="删除条件">✕</button></div>`;
 }
 
 // ---------- 函数条件 ----------
@@ -185,7 +185,7 @@ function c1RenderLeaf(node,path){
 const c1UsageBadge = policy => policy==='REQUIRED'?'<span class="c1-badge">规则校验开启时必检</span>':'<span class="c1-badge optional">可选</span>';
 // 比较方式下拉；action 为选项变化时执行的脚本
 function c1OperatorControl(fn,operator,action){
-  return `<select aria-label="比较方式" onchange="${action}">${fn.operators.map(op=>`<option value="${esc(op)}" ${op===operator?'selected':''}>${esc(c1Operators[op]||op)}</option>`).join('')}</select>`;
+  return `<select aria-label="比较方式" onchange="${action}">${operatorOptionHtml(fn.operators,operator)}</select>`;
 }
 // 期望值控件随函数返回类型走：布尔用下拉，数字 / 日期 / 文本用输入框；action 为取值变化时执行的脚本
 function c1ValueControl(fn,value,action){
@@ -257,7 +257,7 @@ function c1RenderStaleFunction(node,path){
   c1Notices.push(c1FunctionCatalog
     ?`函数 ${code||'（空）'} 在函数库中已停用、不再适用 C1 或后端实现未注册，引用它的条件无法执行，请删除后按需重新添加`
     :'函数库数据未加载，函数条件暂不能编辑；请点击「↻ 刷新规则 / 字段库」重试');
-  return `<div class="c1-fn stale"><div class="c1-line"><span class="c1-fnname">ƒ <b>${esc(c1FunctionName(code))}</b> <span class="muted">${esc(code)}</span><span class="badge fail">不可用</span></span><span>${esc(c1Operators[node.operator]||node.operator||'')} ${esc(String(node.value??''))}</span><button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')" aria-label="删除函数条件">✕</button></div></div>`;
+  return `<div class="c1-fn stale"><div class="c1-line"><span class="c1-fnname">ƒ <b>${esc(c1FunctionName(code))}</b> <span class="muted">${esc(code)}</span><span class="badge fail">不可用</span></span><span>${esc(operatorLabel(node.operator))} ${esc(String(node.value??''))}</span><button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')" aria-label="删除函数条件">✕</button></div></div>`;
 }
 // 函数节点的条件摘要：集合字段 ← … ｜ 比较元素 ← … ｜ 函数 … ｜ 比较条件 …
 function c1FunctionSummary(fn,node){
@@ -266,7 +266,7 @@ function c1FunctionSummary(fn,node){
     const bound=mapping?c1BindingOptions(p,mapping.source).find(o=>o.value===mapping.fieldCode)?.label||(mapping.fieldCode?`${mapping.fieldCode}（当前不可用）`:'（未选择）'):String(raw??p.defaultBinding??'（未绑定）');
     return `${esc(c1ParamLabel(p))} ← ${esc(mapping&&c1SourcesFor(p).includes(mapping.source)?c1Sources[mapping.source]+' · ':'')}${esc(bound)}`;
   };
-  return `函数 ${esc(fn.functionName)}（${esc(fn.functionCode)}）｜${(fn.parameters||[]).map(item).join('｜')}｜比较条件 ${esc(c1Operators[node.operator]||node.operator||'')} ${esc(String(node.value??''))}`;
+  return `函数 ${esc(fn.functionName)}（${esc(fn.functionCode)}）｜${(fn.parameters||[]).map(item).join('｜')}｜比较条件 ${esc(operatorLabel(node.operator))} ${esc(String(node.value??''))}`;
 }
 function c1RenderFunction(node,path){
   const fn=c1Function(node.functionCode);

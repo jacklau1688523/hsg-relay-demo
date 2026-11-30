@@ -8,17 +8,8 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
     "'": '&#39;'
 }[ch]));
 const rules = Array.from({length: 10}, (_, i) => `C${i + 1}`);
-const opNames = {
-    EQ: '等于 =',
-    NE: '不等于 ≠',
-    GT: '大于 >',
-    GTE: '大于等于 ≥',
-    LT: '小于 <',
-    LTE: '小于等于 ≤',
-    IN: '属于 IN',
-    CONTAINS: '包含 CONTAINS',
-    NOT_CONTAINS: '不包含 NOT_CONTAINS'
-};
+// 比较运算符的显示文案统一取自 operator-labels.js（字段清单、允许运算符勾选和条件编辑器共用；保存的仍是枚举编码）
+const opNames = OPERATOR_LABELS;
 const allowedByType = {
     STRING: ['EQ', 'NE', 'IN'],
     ENUM: ['EQ', 'NE', 'IN'],
@@ -86,7 +77,7 @@ function renderCatalog() {
     const query = $('fieldSearch').value.trim().toLowerCase(), rule = $('ruleFilter').value,
         status = $('statusFilter').value;
     const shown = fields.filter(f => (!rule || split(f.allowedRules).includes(rule)) && (!status || (status === 'on') === f.enabled) && (!query || [f.fieldName, f.fieldCode, f.dataType, f.valueOptions, f.functionCode].join(' ').toLowerCase().includes(query)));
-    $('fieldRows').innerHTML = shown.map(f => `<tr><td><strong>${esc(f.fieldName)}</strong><br><span class="meta-code mono">${esc(f.fieldCode)}</span></td><td><span class="meta-tag">${esc(f.dataType)}</span></td><td><div class="meta-tags">${split(f.allowedRules).map(r => `<span class="meta-tag">${esc(r)}</span>`).join('')}</div></td><td>${split(f.allowedOperators).map(op => esc(opNames[op] || op)).join(' · ')}</td><td>${sourceCell(f)}</td><td class="mono">${esc(f.valueOptions || '—')}</td><td>${f.enabled ? '<span class="pass badge">启用</span>' : '<span class="pending badge">停用</span>'}</td><td><div class="actions"><button type="button" class="btn secondary tiny" data-edit="${esc(f.fieldCode)}">编辑</button><button type="button" class="btn secondary tiny" data-toggle="${esc(f.fieldCode)}">${f.enabled ? '停用' : '启用'}</button><button type="button" class="btn secondary tiny" data-delete="${esc(f.fieldCode)}">删除</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="meta-empty">没有匹配的字段</td></tr>';
+    $('fieldRows').innerHTML = shown.map(f => `<tr><td><strong>${esc(f.fieldName)}</strong><br><span class="meta-code mono">${esc(f.fieldCode)}</span></td><td><span class="meta-tag">${esc(f.dataType)}</span></td><td><div class="meta-tags">${split(f.allowedRules).map(r => `<span class="meta-tag">${esc(r)}</span>`).join('')}</div></td><td>${split(f.allowedOperators).map(op => esc(operatorLabel(op))).join(' · ')}</td><td>${sourceCell(f)}</td><td class="mono">${esc(f.valueOptions || '—')}</td><td>${f.enabled ? '<span class="pass badge">启用</span>' : '<span class="pending badge">停用</span>'}</td><td><div class="actions"><button type="button" class="btn secondary tiny" data-edit="${esc(f.fieldCode)}">编辑</button><button type="button" class="btn secondary tiny" data-toggle="${esc(f.fieldCode)}">${f.enabled ? '停用' : '启用'}</button><button type="button" class="btn secondary tiny" data-delete="${esc(f.fieldCode)}">删除</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="meta-empty">没有匹配的字段</td></tr>';
 }
 
 function renderChecks(container, options, selected) {
@@ -328,7 +319,7 @@ function renderConditions() {
         const f = selectedField(c.field), operators = split(f.allowedOperators), values = split(f.valueOptions);
         if (!operators.includes(c.operator)) c.operator = operators[0];
         const valueControl = f.dataType === 'BOOLEAN' ? `<select class="meta-value" data-index="${i}" data-part="value"><option value="true" ${c.value === 'true' ? 'selected' : ''}>true</option><option value="false" ${c.value === 'false' ? 'selected' : ''}>false</option></select>` : values.length && c.operator !== 'IN' ? `<select class="meta-value" data-index="${i}" data-part="value">${values.map(v => `<option value="${esc(v)}" ${c.value === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>` : `<input class="meta-value" data-index="${i}" data-part="value" value="${esc(c.value)}" placeholder="${c.operator === 'IN' ? '逗号分隔多个值' : isSetType(f.dataType) ? '输入要判断的单个元素' : '请输入比较值'}" ${['DECIMAL', 'INTEGER'].includes(f.dataType) ? 'type="number" step="any"' : ''}>`;
-        return `<div class="meta-cond"><select aria-label="字段 ${i + 1}" data-index="${i}" data-part="field">${available.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === c.field ? 'selected' : ''}>${esc(x.fieldName)}${bound(x)} · ${esc(x.fieldCode)}</option>`).join('')}</select><select aria-label="运算符 ${i + 1}" data-index="${i}" data-part="operator">${operators.map(op => `<option value="${esc(op)}" ${op === c.operator ? 'selected' : ''}>${esc(opNames[op] || op)}</option>`).join('')}</select>${valueControl}<button type="button" class="btn secondary tiny" data-remove="${i}" ${conditions.length === 1 ? 'disabled' : ''}>✕</button><span class="meta-cond-hint">${esc(f.dataType)}${f.valueSource === 'FUNCTION' ? ' · 由函数计算取值' : f.valueSource === 'DATA_RESOLVER' ? ' · 由字段解析器取数' : ''}${values.length ? ' · 可选值：' + esc(values.join(', ')) : ''}</span></div>`;
+        return `<div class="meta-cond"><select aria-label="字段 ${i + 1}" data-index="${i}" data-part="field">${available.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === c.field ? 'selected' : ''}>${esc(x.fieldName)}${bound(x)} · ${esc(x.fieldCode)}</option>`).join('')}</select><select aria-label="运算符 ${i + 1}" data-index="${i}" data-part="operator">${operators.map(op => `<option value="${esc(op)}" ${op === c.operator ? 'selected' : ''}>${esc(operatorLabel(op))}</option>`).join('')}</select>${valueControl}<button type="button" class="btn secondary tiny" data-remove="${i}" ${conditions.length === 1 ? 'disabled' : ''}>✕</button><span class="meta-cond-hint">${esc(f.dataType)}${f.valueSource === 'FUNCTION' ? ' · 由函数计算取值' : f.valueSource === 'DATA_RESOLVER' ? ' · 由字段解析器取数' : ''}${values.length ? ' · 可选值：' + esc(values.join(', ')) : ''}</span></div>`;
     }).join('') : '<div class="meta-empty">当前规则没有可用字段。请先在字段库中启用并配置适用规则。</div>';
     $('addCondition').disabled = !available.length || conditions.length >= 20;
     $('runExpression').disabled = !available.length;
