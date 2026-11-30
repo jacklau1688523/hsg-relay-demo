@@ -87,6 +87,46 @@ public class C5Service {
         return list();
     }
 
+    /**
+     * 全年日历批量保存：dates 是「某一年」的完整明确日期列表（YYYY-MM-DD）。只替换该覆盖行里这一年的指定日期，
+     * 其它年份的指定日期和每年重复规则原样保留；重复日期自动去重。整体一个事务。
+     */
+    public record YearHolidays(Long revision, Integer index, Integer year, List<LocalDate> dates) {}
+
+    /** added / removed 是相对保存前这一年的指定日期实际新增和删除的数量。 */
+    public record YearSaved(C3Service.Listing listing, int year, List<LocalDate> dates, int added, int removed) {}
+
+    @Transactional
+    public YearSaved saveYear(YearHolidays in) {
+        if (in == null || in.revision() == null || in.index() == null || in.year() == null || in.dates() == null)
+            throw new IllegalArgumentException("配置版本、覆盖行、年份及日期列表必填");
+        if (in.year() < 1900 || in.year() > 2200) throw new IllegalArgumentException("年份无效");
+        var cv = routing.config();
+        if (in.revision() != cv.revision()) throw new IllegalArgumentException("配置已更新，请刷新后重试");
+        if (in.index() < 0 || in.index() >= cv.config().reaches().size())
+            throw new IllegalArgumentException("覆盖行不存在");
+        TreeSet<LocalDate> chosen = new TreeSet<>();
+        for (LocalDate date : in.dates()) {
+            if (date == null || date.getYear() != in.year()) throw new IllegalArgumentException("日期须属于所选年份：" + in.year());
+            chosen.add(date);
+        }
+        var rows = new ArrayList<>(cv.config().reaches());
+        Reach r = rows.get(in.index());
+        // 其它年份的指定日期原样保留；每年重复规则不动
+        List<LocalDate> merged = new ArrayList<>(r.holidays().stream().filter(date -> date.getYear() != in.year()).toList());
+        Set<LocalDate> before = new HashSet<>(r.holidays().stream().filter(date -> date.getYear() == in.year()).toList());
+        merged.addAll(chosen);
+        List<LocalDate> holidays = List.copyOf(merged);
+        C5Calculator.validate(r.zone(), r.cutoff(), r.offsetDays(), holidays, r.annualHolidays());
+        rows.set(in.index(), new Reach(r.provider(), r.currency(), r.country(), r.region(), r.bics(), r.charges(),
+                r.zone(), r.cutoff(), r.offsetDays(), r.perPaymentUsd(), r.dailyUsd(), holidays, r.enabled(), r.annualHolidays()));
+        routing.saveConfig(new RoutingService.ConfigView(cv.revision(), cv.config().withReaches(rows)));
+        List<LocalDate> saved = List.copyOf(chosen);
+        int added = (int) chosen.stream().filter(date -> !before.contains(date)).count();
+        int removed = (int) before.stream().filter(date -> !chosen.contains(date)).count();
+        return new YearSaved(list(), in.year(), saved, added, removed);
+    }
+
     /** 用决策时间生效的已发布评分规则版本试算。只查询和计算，不修改交易、资金或配置。 */
     public Simulation simulate(Input in) {
         return simulate(in, (ScoreRuleService.PublishedView) null, false, false);

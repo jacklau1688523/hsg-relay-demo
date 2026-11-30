@@ -24,6 +24,14 @@ public class C5Controller {
         return service.save(in);
     }
 
+    /** 全年日历批量保存：只替换该覆盖行某一年的指定日期，其它年份和每年重复规则不变。 */
+    @PutMapping("/schedules/{index}/year")
+    public C5Service.YearSaved saveYear(@PathVariable Integer index, @RequestBody C5Service.YearHolidays in) {
+        if (in != null && in.index() == null) in = new C5Service.YearHolidays(in.revision(), index, in.year(), in.dates());
+        if (in == null || !index.equals(in.index())) throw new IllegalArgumentException("覆盖行不一致");
+        return service.saveYear(in);
+    }
+
     @PostMapping("/simulate")
     public C5Service.Simulation simulate(@RequestBody C5Service.Input in) {
         return service.simulate(in);
