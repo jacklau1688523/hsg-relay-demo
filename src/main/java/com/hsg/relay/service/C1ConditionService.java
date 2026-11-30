@@ -27,7 +27,19 @@ public class C1ConditionService {
             this(enabled, tree, versionNo, null);
         }
     }
-    public record Outcome(boolean configured, boolean matched, String expression, String note) {}
+    /**
+     * roots 是逐个根条件组的校验结果，只在「多个根条件组且未配置合并方式」时有内容；
+     * 单根条件树、以及改造前保存的带 logic 的外层虚拟组，仍整体合并成一个结果，roots 为空。
+     */
+    public record Outcome(boolean configured, boolean matched, String expression, String note, List<RootResult> roots) {
+        public Outcome(boolean configured, boolean matched, String expression, String note) {
+            this(configured, matched, expression, note, List.of());
+        }
+    }
+    /** 一个根条件组的校验结果（结构校验或实际求值）。 */
+    public record RootResult(int index, String alias, String expression, boolean matched, String note) {}
+    /** 一个根条件组（含内部子组）编译出的表达式。 */
+    public record RootExpression(int index, String alias, String expression) {}
 
     public C1ConditionConfig get() {
         return repository.findById(1L).orElseGet(C1ConditionConfig::new);
@@ -37,9 +49,37 @@ public class C1ConditionService {
         return !Boolean.FALSE.equals(get().appetiteCheckEnabled);
     }
 
+    /** 多个根条件组且外层虚拟组没有 logic（页面不再配置根条件组之间的 AND / OR）：各根条件组独立校验、独立求值，不合并。 */
+    public static boolean separate(ExpressionService.Node tree) {
+        return tree != null && tree.isWrapper() && tree.logic() == null;
+    }
+
+    /** 改造前保存的外层虚拟组带 logic：仍按它整体编译（历史规则的执行结果不变）。 */
     public String compile(Input input) {
         if (input == null || input.tree() == null) throw new IllegalArgumentException("C1 过滤条件树不能为空");
-        return expressions.compile(input.tree(), "C1");
+        if (!separate(input.tree())) return expressions.compile(input.tree(), "C1");
+        return String.join("\n", rootExpressions(input.tree()).stream().map(root -> rootLabel(root) + "：" + root.expression()).toList());
+    }
+
+    /** 逐个根条件组编译；任一根条件组不合法就整体报错（报错里带根条件组的序号）。 */
+    public List<RootExpression> rootExpressions(ExpressionService.Node tree) {
+        List<RootExpression> roots = new ArrayList<>();
+        List<ExpressionService.Node> children = tree.children() == null ? List.of() : tree.children();
+        if (children.isEmpty()) throw new IllegalArgumentException("至少需要一个根条件组");
+        for (int i = 0; i < children.size(); i++) {
+            ExpressionService.Node root = children.get(i);
+            if (root == null || root.type() != null && !"GROUP".equals(root.type()) || root.children() == null)
+                throw new IllegalArgumentException("根条件组 " + (i + 1) + " 必须是条件组");
+            String expression;
+            try { expression = expressions.compile(root, "C1"); }
+            catch (IllegalArgumentException ex) { throw new IllegalArgumentException("根条件组 " + (i + 1) + "：" + ex.getMessage(), ex); }
+            roots.add(new RootExpression(i, root.alias(), expression));
+        }
+        return roots;
+    }
+
+    private static String rootLabel(RootExpression root) {
+        return "根条件组 " + (root.index() + 1) + (root.alias() == null || root.alias().isBlank() ? "" : "（" + root.alias() + "）");
     }
 
     public C1ConditionConfig save(Input input) {
@@ -109,6 +149,15 @@ public class C1ConditionService {
             return new Outcome(false, false, null, "未配置全局过滤条件");
         try {
             ExpressionService.Node tree = json.readValue(config.conditionJson, ExpressionService.Node.class);
+            if (separate(tree)) {
+                // 各根条件组独立求值；字段缺值的根条件组按不满足处理。外层没有合并方式，C1 判定按「每个根条件组都满足」才算满足
+                List<RootResult> results = new ArrayList<>();
+                for (int i = 0; i < tree.children().size(); i++)
+                    results.add(evaluateRoot(tree.children().get(i), i, variables, context));
+                boolean matched = results.stream().allMatch(RootResult::matched);
+                return new Outcome(true, matched, results.stream().map(RootResult::expression).collect(java.util.stream.Collectors.joining("\n")),
+                        matched ? "准入条件满足" : "准入条件不满足（根条件组之间未配置合并方式，每个根条件组都满足才算满足）", results);
+            }
             ExpressionService.Compiled compiled = expressions.compileDetailed(tree, "C1");
             // 函数绑定字段、数据解析字段（如集合字段）的取值来自规则执行，不算缺值
             List<String> missing = expressions.referencedFields(tree).stream()
@@ -123,5 +172,17 @@ public class C1ConditionService {
         } catch (Exception ex) {
             throw new IllegalStateException("C1 全局过滤条件执行失败：" + ex.getMessage(), ex);
         }
+    }
+
+    private RootResult evaluateRoot(ExpressionService.Node root, int index, Map<String, Object> variables, RuleExecutionContext context) {
+        String alias = root.alias();
+        ExpressionService.Compiled compiled = expressions.compileDetailed(root, "C1");
+        List<String> missing = expressions.referencedFields(root).stream()
+                .filter(expressions::requiresInput)
+                .filter(field -> variables.get(field) == null || variables.get(field).toString().isBlank()).toList();
+        if (!missing.isEmpty())
+            return new RootResult(index, alias, compiled.readable(), false, "字段 " + String.join("、", missing) + " 没有取值");
+        boolean matched = expressions.evaluate(compiled, variables, context, "C1 全局准入条件").matched();
+        return new RootResult(index, alias, compiled.readable(), matched, matched ? "满足" : "不满足");
     }
 }

@@ -61,7 +61,8 @@ function c1ApplyPreviewState(){
   const controls=$('c1ConditionArea').querySelectorAll('select,input,button');
   if(c1Editing){
     // 编辑态：「校验并生成表达式」「从表达式还原」在条件树容器之外，不会随重绘恢复，这里统一解除置灰；「格式化」由表达式状态决定
-    controls.forEach(el=>{el.disabled=false;});
+    // 根条件组的删除（只剩一个时）和上移 / 下移（已到两端）是结构上的限制，重绘后仍保持置灰
+    controls.forEach(el=>{if(!el.hasAttribute('data-c1-locked'))el.disabled=false;});
     $('c1FormatButton').disabled=!c1CompiledExpression;
     return;
   }
@@ -70,7 +71,7 @@ function c1ApplyPreviewState(){
 }
 // 当前条件（含准入规则校验开关）是否与已保存的不同
 function c1IsDirty(){
-  const saved=c1Normalize(JSON.parse(JSON.stringify(c1SavedTree())));
+  const saved=c1FromStored(c1Normalize(JSON.parse(JSON.stringify(c1SavedTree()))));
   return JSON.stringify(saved)!==JSON.stringify(c1ConditionTree)||$('c1AppetiteCheckEnabled').checked!==(c1ConditionConfig?.appetiteCheckEnabled!==false);
 }
 function c1SavedTree(){
@@ -103,20 +104,77 @@ async function c1PreviewExpression(){
   if(!c1ConditionConfig){box.textContent='';return;}
   box.textContent='正在生成已保存条件的表达式…';
   try{
-    const out=await api('/c1/condition/compile',{method:'POST',body:JSON.stringify({tree:c1ConditionTree})});
+    const out=await api('/c1/condition/compile',{method:'POST',body:JSON.stringify({tree:c1ToStored(c1ConditionTree)})});
     if(request!==c1PreviewRequest||c1Editing)return;
-    c1CompiledExpression=out.expression;
-    box.textContent=out.expression;
-    $('c1FormatButton').disabled=false;
+    box.textContent=c1ExpressionText(out);
+    $('c1FormatButton').disabled=!c1SingleExpression(out);
   }catch(error){
     if(request!==c1PreviewRequest||c1Editing)return;
     box.textContent=`已保存的条件按当前字段库 / 函数库不能执行：${error.message}`;
   }
 }
+// ---------- 多个根条件组 ----------
+// 页面内部统一用「外层虚拟条件组」保存整棵配置：{type:'GROUP',rootGroups:true,children:[根条件组…]}，
+// 路径 '' 指向虚拟组（不渲染），路径 'k' 指向第 k 个根条件组，'k.i…' 是它内部的条件（c1Node / c1Change 等沿用）。
+// 落库形态：只有一个根条件组时就是这个 GROUP 本身（与旧版一致，别名非空时多一个 alias 属性）；
+// 多于一个时保存虚拟组（rootGroups=true），各根条件组独立校验、独立求值，之间没有 AND / OR 配置。
+// 早先版本保存的虚拟组带 logic（根组之间 AND / OR）：页面不再展示和修改它，原样保留、执行时仍按它合并，历史规则结果不变。
+const c1MaxRootGroups = 10;
+const c1Roots = () => c1ConditionTree.children;
+const c1DepthOf = path => path.split('.').filter(Boolean).length - 1;   // 根条件组为 0 层
+// 已保存的 JSON → 页面内部形态：旧版单根 GROUP 自动包成只含一个根条件组的虚拟组；函数节点和旧 JSON 没有 alias / rootGroups
+function c1FromStored(node){
+  if(node.rootGroups===true){node.alias='';return node;}   // 旧虚拟组的 logic（如果有）原样保留
+  return {type:'GROUP',alias:'',rootGroups:true,children:[node]};
+}
+// 页面内部形态 → 落库形态（保存、校验时提交的 tree）
+function c1ToStored(tree){
+  const copy=JSON.parse(JSON.stringify(tree));
+  const clean=node=>{if(node.type==='GROUP')node.children.forEach(clean);if(node.alias==='')delete node.alias;};
+  if(copy.children.length===1){const root=copy.children[0];clean(root);return root;}
+  clean(copy);copy.rootGroups=true;return copy;
+}
+function c1AddRoot(){
+  if(c1Roots().length>=c1MaxRootGroups){alert(`最多 ${c1MaxRootGroups} 个根条件组`);return;}
+  c1Roots().push({type:'GROUP',logic:'AND',alias:'',children:[c1DefaultLeaf()]});
+  c1RenderTree();
+}
+function c1RemoveRoot(index){
+  const roots=c1Roots();
+  if(roots.length<=1){alert('至少保留一个根条件组');return;}
+  const root=roots[index];
+  if(!confirm(`确定删除${root.alias?`「${root.alias}」`:`第 ${index+1} 个`}根条件组吗？组内 ${root.children.length} 项条件将一并删除。`))return;
+  roots.splice(index,1);c1RenderTree();
+}
+function c1CopyRoot(index){
+  const roots=c1Roots();
+  if(roots.length>=c1MaxRootGroups){alert(`最多 ${c1MaxRootGroups} 个根条件组`);return;}
+  const copy=JSON.parse(JSON.stringify(roots[index]));
+  // 函数节点带的 id 是整棵树内唯一的：副本里的 id 清掉，保存 / 校验时由服务端重新编号；其它条件原样复制
+  (function walk(node){if(c1IsFunction(node))delete node.id;else if(c1IsGroup(node))node.children.forEach(walk);})(copy);
+  copy.alias=((copy.alias||'').replace(/（副本）$/,'')||`根条件组 ${index+1}`)+'（副本）';
+  roots.splice(index+1,0,copy);c1RenderTree();
+}
+function c1MoveRoot(index,step){
+  const roots=c1Roots(),target=index+step;
+  if(target<0||target>=roots.length)return;
+  [roots[index],roots[target]]=[roots[target],roots[index]];c1RenderTree();
+}
+// 各根条件组（含内部子组）的最大层数，根条件组记 0 层
+function c1MaxDepth(){
+  const depth=node=>c1IsGroup(node)?Math.max(0,...node.children.map(child=>1+depth(child))):0;
+  return Math.max(0,...c1Roots().map(depth));
+}
+// 根条件组标题栏：别名 + 复制 / 删除 / 排序；组内内容仍由 c1RenderGroup 渲染
+function c1RenderRootHead(root,index){
+  const total=c1Roots().length;
+  const move=(step,label)=>`<button type="button" class="btn secondary tiny" onclick="c1MoveRoot(${index},${step})" ${((step<0&&index===0)||(step>0&&index===total-1))?'disabled data-c1-locked':''} aria-label="${label}">${label}</button>`;
+  return `<div class="c1-root-head"><input class="c1-alias" aria-label="根条件组 ${index+1} 别名" maxlength="30" value="${esc(root.alias||'')}" placeholder="根条件组 ${index+1}（点此输入别名）" oninput="c1Change('${index}','alias',this.value)"><span class="muted c1-root-index">${index+1} / ${total}</span><span class="c1-root-tools"><button type="button" class="btn secondary tiny" onclick="c1CopyRoot(${index})" title="复制这个根条件组的全部条件">⧉ 复制</button><button type="button" class="btn secondary tiny" onclick="c1RemoveRoot(${index})" ${total<=1?'disabled data-c1-locked title="至少保留一个根条件组"':''}>✕ 删除</button>${move(-1,'↑ 上移')}${move(1,'↓ 下移')}</span></div>`;
+}
 function c1InitCondition(json){
   let saved=null;
   try{saved=json?JSON.parse(json):null;}catch(_){saved=null;}
-  c1ConditionTree=c1Normalize(saved||{logic:'AND',children:[c1DefaultLeaf()]});
+  c1ConditionTree=c1FromStored(c1Normalize(saved||{logic:'AND',children:[c1DefaultLeaf()]}));
   c1FoldState=new WeakMap();
   c1RenderTree();
   $('c1ConditionError').textContent='';$('c1ConditionGood').textContent='';
@@ -135,7 +193,7 @@ function c1Add(path,kind){
   const group=c1Node(path);
   if(group.children.length>=20){alert('每组最多20项');return;}
   if(kind==='function'){c1OpenFunctionPicker(path);return;}
-  if(kind==='group'&&path.split('.').filter(Boolean).length>=5){alert('最多6层条件组');return;}
+  if(kind==='group'&&c1DepthOf(path)>=5){alert('最多6层条件组');return;}
   group.children.push(kind==='group'?{type:'GROUP',logic:'OR',children:[c1DefaultLeaf()]}:c1DefaultLeaf());c1RenderTree();
 }
 // c1Shown：上一次重绘时展示给操作员的提示（字段被停用 / 条件值失效），用于判断改值后是否需要重绘
@@ -292,7 +350,7 @@ function c1ScopeGroup(path,providerCode){
 }
 // 点击连接符旁的「（ ）」时，把它两侧现有条件放进一个新条件组；不复制条件，也不改变初始求值结果。
 function c1WrapPair(path,index){
-  const parent=c1Node(path),depth=path.split('.').filter(Boolean).length;
+  const parent=c1Node(path),depth=c1DepthOf(path);
   if(index<1||index>=parent.children.length)return;
   const subtreeDepth=node=>c1IsGroup(node)?1+Math.max(...node.children.map(subtreeDepth)):0;
   if(depth+2+Math.max(subtreeDepth(parent.children[index-1]),subtreeDepth(parent.children[index]))>6){alert('最多6层条件组，无法再给这两项加括号');return;}
@@ -323,18 +381,17 @@ function c1ChangeJoin(path,index,nextLogic){
     parent.children=beforeChildren.length===2?beforeChildren:
       [...beforeChildren.slice(0,index-1),{type:'GROUP',logic:'AND',children:beforeChildren.slice(index-1,index+1)},...beforeChildren.slice(index+1)];
   }
-  const maxDepth=(node,depth=0)=>c1IsGroup(node)?Math.max(depth,...node.children.map(child=>maxDepth(child,depth+1))):depth;
-  if(maxDepth(c1ConditionTree)>6){
+  if(c1MaxDepth()>6){
     parent.logic=beforeLogic;parent.children=beforeChildren;
     alert('最多6层条件组，无法单独修改此连接符');return;
   }
   c1RenderTree();
 }
-function c1RenderGroup(group,path,depth=0){
+function c1RenderGroup(group,path,depth=0,title=''){
   const logic=group.logic==='OR'?'OR':'AND';group.logic=logic;
   const folded=c1FoldState.get(group)===true;
   const scope=depth&&depth<=3&&providers.length?`<select aria-label="按合作方限定本组" title="其他合作方通过本组，选中合作方才检查本组条件" onchange="c1ScopeGroup('${path}',this.value)"><option value="">按合作方限定本组…</option>${providers.map(p=>`<option value="${esc(p.code)}">${esc(p.code)} · ${esc(p.name)}</option>`).join('')}</select>`:'';
-  const head=`<div class="c1-head"><button type="button" class="c1-fold" data-c1-fold="${esc(path)}" aria-label="${folded?'展开':'收起'}${depth?'子':'根'}条件组" aria-expanded="${!folded}" onclick="c1ToggleFold('${path}',this)">${folded?'▸':'▾'}</button><strong>${depth?'子条件组':'根条件组'}（${group.children.length} 项）</strong><select aria-label="条件组关系" onchange="c1Change('${path}','logic',this.value)"><option value="AND" ${logic==='AND'?'selected':''}>全部满足 AND</option><option value="OR" ${logic==='OR'?'selected':''}>任一满足 OR</option></select>${scope}${depth?`<button type="button" class="btn secondary tiny" onclick="c1UnwrapGroup('${path}')">拆开括号</button><button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')">删除子组</button>`:''}</div>`;
+  const head=`<div class="c1-head"><button type="button" class="c1-fold" data-c1-fold="${esc(path)}" aria-label="${folded?'展开':'收起'}${depth?'子':'根'}条件组" aria-expanded="${!folded}" onclick="c1ToggleFold('${path}',this)">${folded?'▸':'▾'}</button><strong>${depth?'子条件组':title||'根条件组'}（${group.children.length} 项）</strong><select aria-label="条件组关系" onchange="c1Change('${path}','logic',this.value)"><option value="AND" ${logic==='AND'?'selected':''}>全部满足 AND</option><option value="OR" ${logic==='OR'?'selected':''}>任一满足 OR</option></select>${scope}${depth?`<button type="button" class="btn secondary tiny" onclick="c1UnwrapGroup('${path}')">拆开括号</button><button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')">删除子组</button>`:''}</div>`;
   // 嵌套的条件组排在前面，字段 / 函数条件排在后面，保持根条件组与子条件组的显示顺序稳定
   const body=group.children.map((child,i)=>`${i?`<div class="c1-join"><select aria-label="第 ${i} 个条件连接符" title="单独修改此连接符；其它关系自动保留在括号组中" onchange="c1ChangeJoin('${path}',${i},this.value)"><option value="AND" ${logic==='AND'?'selected':''}>AND</option><option value="OR" ${logic==='OR'?'selected':''}>OR</option></select><button type="button" class="btn secondary tiny" title="将连接符两侧的条件放入同一括号组" aria-label="将两侧条件用括号分组" onclick="c1WrapPair('${path}',${i})">（ ）括号分组</button></div>`:''}${c1IsGroup(child)?c1RenderGroup(child,path?path+'.'+i:String(i),depth+1):c1IsFunction(child)?c1RenderFunction(child,path?path+'.'+i:String(i)):c1RenderLeaf(child,path?path+'.'+i:String(i))}`).join('');
   const names=group.children.slice(0,3).map(child=>c1IsGroup(child)?'子条件组':c1IsFunction(child)?`ƒ ${c1FunctionName(child.functionCode)}`:c1Fields().find(f=>f.fieldCode===child.field)?.fieldName||child.field||'字段');
@@ -350,7 +407,7 @@ function c1ToggleFold(path,button){
   box.querySelector(':scope > .c1-fold-summary').hidden=!folded;
   button.textContent=folded?'▸':'▾';
   button.setAttribute('aria-expanded',String(!folded));
-  button.setAttribute('aria-label',`${folded?'展开':'收起'}${c1IsGroup(node)?path?'子条件组':'根条件组':'函数参数：'+c1FunctionName(node.functionCode)}`);
+  button.setAttribute('aria-label',`${folded?'展开':'收起'}${c1IsGroup(node)?c1DepthOf(path)?'子条件组':'根条件组':'函数参数：'+c1FunctionName(node.functionCode)}`);
 }
 function c1FoldAll(folded){
   $('c1ConditionTree').querySelectorAll('button[data-c1-fold]').forEach(button=>{
@@ -359,7 +416,10 @@ function c1FoldAll(folded){
 }
 function c1RenderTree(){
   c1Notices=[];
-  $('c1ConditionTree').innerHTML=c1RenderGroup(c1ConditionTree,'');
+  // 多个根条件组：每个根组一套（标题栏 + 原有的条件组编辑器），根组之间没有 AND / OR 配置
+  const roots=c1Roots();
+  $('c1ConditionTree').innerHTML=`<div class="c1-rootbar"><span class="muted">根条件组 ${roots.length} 个${roots.length>1?'，各自独立校验':''}</span><button type="button" class="btn secondary tiny" onclick="c1AddRoot()">＋ 新增根条件组</button></div>`
+    +roots.map((root,index)=>`<div class="c1-root" data-c1-root="${index}">${c1RenderRootHead(root,index)}${c1RenderGroup(root,String(index),0)}</div>`).join('');
   c1Shown=[...new Set(c1Notices)];c1Notices=[];
   c1InvalidateExpression();
   $('c1Compiled').textContent=(c1Shown.length?c1Shown.join('\n')+'\n':'')+(c1Editing?'条件已修改，请重新校验':'预览中：点击「编辑」后才能修改条件');
@@ -428,6 +488,7 @@ function c1ToggleExpressionFormat(){
   button.textContent=formatted?'查看原始':'格式化';
 }
 function c1OpenExpressionImport(){
+  // 多个根条件组各自是一个表达式，没法拼成一条：此时留空由使用者粘贴；单根条件组仍带入当前表达式
   $('c1ExpressionImportText').value=c1CompiledExpression?c1PrettyExpression(c1CompiledExpression):'';
   $('c1ExpressionImportError').textContent='';
   $('c1ExpressionImport').classList.add('show');
@@ -512,8 +573,11 @@ async function c1ImportExpression(){
     if(!c1FunctionCatalog)await c1LoadFunctionCatalog();
     const parsed=c1ParseExpression($('c1ExpressionImportText').value);
     const tree=c1IsGroup(parsed)?parsed:{type:'GROUP',logic:'AND',children:[parsed]};
+    // 表达式只记录条件和 AND / OR，根条件组的别名、分组方式无法从表达式还原：当前配置有多个根条件组或设置了别名时先说明再替换
+    const roots=c1Roots();
+    if((roots.length>1||roots.some(root=>root.alias))&&!confirm(`从表达式还原会用还原出的条件替换当前全部 ${roots.length} 个根条件组${roots.some(root=>root.alias)?'，根条件组的别名不会保留':''}。确定继续吗？`))return;
     const out=await api('/c1/condition/compile',{method:'POST',body:JSON.stringify({tree})});
-    c1ConditionTree=c1Normalize(tree);c1RenderTree();
+    c1ConditionTree=c1FromStored(c1Normalize(tree));c1RenderTree();
     c1CompiledExpression=out.expression;
     $('c1Compiled').textContent=out.expression;
     $('c1FormatButton').disabled=false;
@@ -523,15 +587,21 @@ async function c1ImportExpression(){
   }catch(error){errorBox.textContent=error.message;}
   finally{button.disabled=false;}
 }
+// 校验接口的返回：多个根条件组且没有合并方式时带 roots（各根条件组自己的表达式），逐组一行显示；否则是整体一个表达式
+function c1SingleExpression(out){return !Array.isArray(out.roots)||out.roots.length<=1;}
+function c1ExpressionText(out){
+  if(c1SingleExpression(out))return out.expression;
+  return out.roots.map(root=>`根条件组 ${root.index+1}${root.alias?`（${root.alias}）`:''}：${root.expression}`).join('\n');
+}
 async function c1CompileCondition(){
   const snapshot=JSON.stringify(c1ConditionTree);
   try{
-    const out=await api('/c1/condition/compile',{method:'POST',body:JSON.stringify({tree:c1ConditionTree})});
+    const out=await api('/c1/condition/compile',{method:'POST',body:JSON.stringify({tree:c1ToStored(c1ConditionTree)})});
     if(snapshot!==JSON.stringify(c1ConditionTree))return;
-    c1CompiledExpression=out.expression;
+    c1CompiledExpression=c1SingleExpression(out)?out.expression:null;
     $('c1Compiled').classList.remove('formatted');
-    $('c1Compiled').textContent=out.expression;
-    $('c1FormatButton').disabled=false;
+    $('c1Compiled').textContent=c1ExpressionText(out);
+    $('c1FormatButton').disabled=!c1SingleExpression(out);
     $('c1FormatButton').textContent='格式化';
     $('c1ConditionError').textContent='';
   }catch(error){
@@ -560,7 +630,13 @@ function c1SaveCondition(){
   if(!c1Editing)return;
   $('c1ConditionError').textContent='';$('c1ConditionGood').textContent='';
   (async()=>{try{
-    const saved=await api('/c1/condition',{method:'PUT',body:JSON.stringify({enabled:true,tree:c1ConditionTree,versionNo:c1ConditionConfig?.versionNo,appetiteCheckEnabled:$('c1AppetiteCheckEnabled').checked})});
+    const sent=c1ToStored(c1ConditionTree);
+    const saved=await api('/c1/condition',{method:'PUT',body:JSON.stringify({enabled:true,tree:sent,versionNo:c1ConditionConfig?.versionNo,appetiteCheckEnabled:$('c1AppetiteCheckEnabled').checked})});
+    // 服务端写回的条件应与提交的一致：运行中的服务若是旧版本（不认识 rootGroups / alias），保存会丢掉根条件组结构，这里明确报出而不是显示成功
+    // 服务端回写的是 Node 实体序列化结果（空属性带 null），比较时忽略 null 和键顺序
+    const sorted=value=>Array.isArray(value)?value.map(sorted):(value&&typeof value==='object')?Object.fromEntries(Object.keys(value).sort().filter(key=>value[key]!==null).map(key=>[key,sorted(value[key])])):value;
+    const canon=node=>JSON.stringify(sorted(c1Normalize(JSON.parse(JSON.stringify(node)))));
+    if(saved.conditionJson&&canon(JSON.parse(saved.conditionJson))!==canon(sent))throw Error('服务端保存的条件与提交的不一致（运行中的服务可能还是旧版本，不支持多个根条件组）。请重启服务后刷新页面再保存；本次保存的内容未正确生效，请先不要继续编辑。');
     c1ConditionConfig=saved;
     c1SetEditing(false);
     $('c1ConditionGood').textContent=`C1 全局准入条件已保存 · 版本 ${saved.versionNo}`;

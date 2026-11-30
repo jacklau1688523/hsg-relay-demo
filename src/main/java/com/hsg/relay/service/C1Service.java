@@ -170,6 +170,11 @@ public class C1Service implements RequiredFunctionProvider {
                     && active(a.effectiveFrom, a.effectiveTo, now) && scopeMatch(a.bankCountry, req.beneficiaryBankCountry())));
            C1ConditionService.Outcome trigger = globalConditions.evaluate(variables, context);
             if (trigger.configured()) {
+                // 多个根条件组且未配置合并方式：每个根条件组各自一条 PASS / FAIL，再给出 C1 准入条件的汇总
+                for (C1ConditionService.RootResult root : trigger.roots())
+                    steps.add(new Trace("2. C1 准入条件 " + flow + " · 根条件组 " + (root.index() + 1)
+                                    + (root.alias() == null || root.alias().isBlank() ? "" : "（" + root.alias() + "）"),
+                            root.matched() ? "PASS" : "FAIL", root.note() + "；表达式 " + root.expression()));
                 steps.add(new Trace("2. C1 准入条件 " + flow, trigger.matched() ? "PASS" : "FAIL",
                         trigger.note() + "；表达式 " + trigger.expression()));
                 if (!trigger.matched())

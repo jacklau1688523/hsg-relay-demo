@@ -61,13 +61,27 @@ public class ExpressionService {
      * 条件树节点。三种类型：GROUP（logic + children）、FIELD（field + operator + value）、
      * FUNCTION（functionCode + arguments + operator + value）。
      * 旧版保存的 JSON 没有 type：有 children 的是条件组，否则是字段条件，照常执行。
+     * <p>alias / rootGroups 只是展示元数据，不参与编译和求值：alias 是条件组别名（页面折叠、区分根条件组用）；
+     * rootGroups=true 标记「多个根条件组」的外层虚拟条件组——它的 logic 是根条件组之间的 AND / OR，children 是各个根条件组。
+     * 虚拟组就是一个普通 GROUP，所以编译、求值、引用统计都不需要特殊处理；单根条件树不带这两个属性，与旧版 JSON 完全一致。
      */
     public record Node(String type, String logic, List<Node> children, String field, String operator, Object value,
                        String functionCode, Map<String, Object> arguments,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) String id) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String id,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String alias,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean rootGroups) {
         @JsonCreator
         public Node {
             if (type == null) type = children != null && !children.isEmpty() ? "GROUP" : functionCode == null ? "FIELD" : "FUNCTION";
+        }
+
+        /**
+         * 是否「多个根条件组」的外层虚拟条件组。方法名不叫 isRootGroups：那样它与组件访问器 rootGroups() 属于同一个 JSON 属性 rootGroups，
+         * 这里的 @JsonIgnore 会把整个属性（连同序列化）一起忽略掉。
+         */
+        @JsonIgnore
+        public boolean isWrapper() {
+            return Boolean.TRUE.equals(rootGroups) && children != null;
         }
 
         /** 旧版五参构造（字段条件 / 条件组），已有调用方和测试继续使用。 */
@@ -78,7 +92,13 @@ public class ExpressionService {
         /** 旧版八参构造（函数条件）：不带节点 id；需要被后置函数引用的函数节点须带 id。 */
         public Node(String type, String logic, List<Node> children, String field, String operator, Object value,
                     String functionCode, Map<String, Object> arguments) {
-            this(type, logic, children, field, operator, value, functionCode, arguments, null);
+            this(type, logic, children, field, operator, value, functionCode, arguments, null, null, null);
+        }
+
+        /** 旧版九参构造（带节点 id 的函数节点）：不带别名和根条件组标记。 */
+        public Node(String type, String logic, List<Node> children, String field, String operator, Object value,
+                    String functionCode, Map<String, Object> arguments, String id) {
+            this(type, logic, children, field, operator, value, functionCode, arguments, id, null, null);
         }
 
         /** 仅代码判断用，不作为 JSON 属性输出（条件树 JSON 只含节点自身的字段）。 */
