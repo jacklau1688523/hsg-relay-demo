@@ -34,7 +34,11 @@ public class C5Service {
     }
 
     public record Save(Long revision, Integer index, String zone, LocalTime cutoff, Integer offsetDays,
-                       List<LocalDate> holidays) {
+                       List<LocalDate> holidays, List<String> annualHolidays) {
+        public Save(Long revision, Integer index, String zone, LocalTime cutoff, Integer offsetDays,
+                    List<LocalDate> holidays) {
+            this(revision, index, zone, cutoff, offsetDays, holidays, null);
+        }
     }
 
     /** clientId 可选：只用于评分组里的函数条件（如客户是否在合作方排除名单）；at 为空时取业务时钟的当前时间。 */
@@ -74,10 +78,11 @@ public class C5Service {
         if (in.revision() != cv.revision()) throw new IllegalArgumentException("配置已更新，请刷新后重试");
         if (in.index() < 0 || in.index() >= cv.config().reaches().size())
             throw new IllegalArgumentException("覆盖行不存在");
-        C5Calculator.validate(in.zone(), in.cutoff(), in.offsetDays(), in.holidays());
         var rows = new ArrayList<>(cv.config().reaches());
         Reach r = rows.get(in.index());
-        rows.set(in.index(), new Reach(r.provider(), r.currency(), r.country(), r.region(), r.bics(), r.charges(), in.zone(), in.cutoff(), in.offsetDays(), r.perPaymentUsd(), r.dailyUsd(), List.copyOf(in.holidays()), r.enabled()));
+        List<String> annual = in.annualHolidays() == null ? r.annualHolidays() : in.annualHolidays();
+        C5Calculator.validate(in.zone(), in.cutoff(), in.offsetDays(), in.holidays(), annual);
+        rows.set(in.index(), new Reach(r.provider(), r.currency(), r.country(), r.region(), r.bics(), r.charges(), in.zone(), in.cutoff(), in.offsetDays(), r.perPaymentUsd(), r.dailyUsd(), List.copyOf(in.holidays()), r.enabled(), List.copyOf(annual)));
         routing.saveConfig(new RoutingService.ConfigView(cv.revision(), cv.config().withReaches(rows)));
         return list();
     }

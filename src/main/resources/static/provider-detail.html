@@ -11,6 +11,23 @@
         #providerReachForm .checks label {display:flex;align-items:center;gap:6px;margin:0}
         #providerReachForm .checks input {width:16px;min-height:16px;margin:0}
         #providerReachForm textarea {width:100%;min-height:76px;border:1px solid #cdd8e7;border-radius:6px;padding:9px;color:#243b59;font:inherit}
+        .schedule-calendar {max-width:520px;margin-top:14px;padding:14px;border:1px solid #cdd8e7;border-radius:9px;background:#fff}
+        .schedule-mode {display:flex;gap:18px;flex-wrap:wrap;margin-top:8px}
+        .schedule-mode label {display:flex;align-items:center;gap:6px;cursor:pointer}
+        .schedule-mode input {width:auto;min-height:0;margin:0}
+        .schedule-calendar-head {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+        .schedule-calendar-head input {width:150px}
+        .schedule-calendar-grid {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+        .schedule-calendar-grid .weekday {text-align:center;color:#71839c;font-size:12px;padding:5px 0}
+        .schedule-calendar-grid button {min-height:38px;padding:4px;border:1px solid #d6e1ee;border-radius:6px;background:#fff;color:#243b59;cursor:pointer}
+        .schedule-calendar-grid button:hover {border-color:#1460c8;background:#edf5ff}
+        .schedule-calendar-grid button.weekend {color:#8795a9;background:#f8fafc}
+        .schedule-calendar-grid button.holiday-once {background:#dceaff;border-color:#4789e2;color:#114f9f;font-weight:700}
+        .schedule-calendar-grid button.holiday-annual {background:#fff0d8;border-color:#e4a34a;color:#945600;font-weight:700}
+        .schedule-calendar-grid button.holiday-both {background:linear-gradient(135deg,#dceaff 50%,#fff0d8 50%);border-color:#8c91ad;font-weight:700}
+        .schedule-holiday-list {display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+        .schedule-holiday-list button {border:1px solid #cdd8e7;border-radius:6px;padding:5px 8px;background:#fff;color:#243b59;cursor:pointer}
+        .schedule-holiday-list button:hover {background:#fcebea;border-color:#d17b7b}
         .profile {
             display: flex;
             justify-content: space-between;

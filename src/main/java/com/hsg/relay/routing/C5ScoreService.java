@@ -149,6 +149,7 @@ public class C5ScoreService implements RequiredFunctionProvider {
         detail.put("cutoff", reach.cutoff().toString());
         detail.put("offsetDays", reach.offsetDays());
         detail.put("holidays", reach.holidays().stream().map(LocalDate::toString).toList());
+        detail.put("annualHolidays", reach.annualHolidays());
         detail.put("c3ConditionVersion", match.c3ConditionVersion());
         detail.put("configRevision", match.configRevision());
         return detail;

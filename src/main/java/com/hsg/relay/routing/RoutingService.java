@@ -156,7 +156,7 @@ public class RoutingService {
                 Objects.requireNonNull(r.charges());
                 Objects.requireNonNull(r.holidays());
                 nonnegative(r.perPaymentUsd(), r.dailyUsd());
-                C5Calculator.validate(r.zone(), r.cutoff(), r.offsetDays(), r.holidays());
+                C5Calculator.validate(r.zone(), r.cutoff(), r.offsetDays(), r.holidays(), r.annualHolidays());
                 if (!keys.add(r.provider() + r.currency() + r.country() + r.region() + new TreeSet<>(r.bics()) + new TreeSet<>(r.charges())))
                     throw new IllegalArgumentException("覆盖范围重复");
             }

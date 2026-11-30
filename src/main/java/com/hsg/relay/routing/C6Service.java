@@ -69,7 +69,7 @@ public class C6Service {
             throw new IllegalArgumentException("覆盖行不存在");
         var rows = new ArrayList<>(cv.config().reaches());
         Reach r = rows.get(in.index());
-        rows.set(in.index(), new Reach(r.provider(), r.currency(), r.country(), r.region(), r.bics(), r.charges(), r.zone(), r.cutoff(), r.offsetDays(), in.perPaymentUsd(), in.dailyUsd(), r.holidays(), r.enabled()));
+        rows.set(in.index(), new Reach(r.provider(), r.currency(), r.country(), r.region(), r.bics(), r.charges(), r.zone(), r.cutoff(), r.offsetDays(), in.perPaymentUsd(), in.dailyUsd(), r.holidays(), r.enabled(), r.annualHolidays()));
         routing.saveConfig(new RoutingService.ConfigView(cv.revision(), cv.config().withReaches(rows)));
         return limits();
     }

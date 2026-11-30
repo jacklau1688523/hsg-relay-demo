@@ -316,18 +316,43 @@ async function deleteTodaySnapshot() {
         return api('/routing/config',{method:'PUT',body:JSON.stringify(current)});
     }
 }
+let scheduleDraft = null;
+const schedulePad = n => String(n).padStart(2,'0');
+function scheduleCalendarMarkup() {
+    const draft=scheduleDraft, [year,month]=draft.month.split('-').map(Number);
+    const leading=new Date(Date.UTC(year,month-1,1)).getUTCDay();
+    const count=new Date(Date.UTC(year,month,0)).getUTCDate();
+    const cells=Array.from({length:leading},()=>'<span></span>');
+    for(let day=1;day<=count;day++){
+        const date=`${year}-${schedulePad(month)}-${schedulePad(day)}`,annual=date.slice(5);
+        const once=draft.dates.has(date),repeat=draft.annual.has(annual);
+        const weekend=new Date(Date.UTC(year,month-1,day)).getUTCDay()===0||new Date(Date.UTC(year,month-1,day)).getUTCDay()===6;
+        const kind=once&&repeat?'holiday-both':once?'holiday-once':repeat?'holiday-annual':weekend?'weekend':'';
+        cells.push(`<button type="button" class="${kind}" data-schedule-day="${date}" aria-label="${date}${once?'，仅此年休假':''}${repeat?'，每年休假':''}" aria-pressed="${draft.mode==='annual'?repeat:once}">${day}</button>`);
+    }
+    return `<div class="schedule-calendar-head"><button type="button" class="btn secondary tiny" data-schedule-month="-1" aria-label="上个月">‹</button><input type="month" name="calendarMonth" value="${draft.month}" aria-label="选择日历月份"><button type="button" class="btn secondary tiny" data-schedule-month="1" aria-label="下个月">›</button></div><div class="schedule-calendar-grid">${['日','一','二','三','四','五','六'].map(x=>`<span class="weekday">${x}</span>`).join('')}${cells.join('')}</div><div class="muted" style="margin-top:9px">蓝色：仅此年 · 橙色：每年重复 · 灰色：周末默认不工作。点击日期可添加或取消。</div>`;
+}
+function renderScheduleCalendar(){
+    if(!scheduleDraft)return;
+    $('scheduleCalendar').innerHTML=scheduleCalendarMarkup();
+    $('scheduleSelectedDates').innerHTML=`<b>指定年份（${scheduleDraft.dates.size}）</b><div class="schedule-holiday-list">${[...scheduleDraft.dates].sort().map(day=>`<button type="button" data-schedule-remove="once:${esc(day)}" title="删除指定日期 ${esc(day)}">${esc(day)} ×</button>`).join('')||'<span class="muted">无</span>'}</div><b>每年重复（${scheduleDraft.annual.size}）</b><div class="schedule-holiday-list">${[...scheduleDraft.annual].sort().map(day=>`<button type="button" data-schedule-remove="annual:${esc(day)}" title="删除每年 ${esc(day)}">每年 ${esc(day)} ×</button>`).join('')||'<span class="muted">无</span>'}</div>`;
+}
 function renderSchedules(data) {
     scheduleListing = data;
     const rows = data.rows.filter(item => item.reach.provider === code);
-    $('schedulesView').innerHTML = `<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 截单与工作日日历</h2><div class="muted">配置版本 ${data.revision} · 每条 C3 覆盖行独立维护</div></div></div>`
-      + `<div class="tablewrap"><table><thead><tr><th>覆盖行</th><th>币种 / 国家 / 地区</th><th>截单 / 时区</th><th>偏移工作日</th><th>节假日日历</th><th>操作</th></tr></thead><tbody>${rows.map(({index,reach:r})=>`<tr><td>#${index+1}</td><td>${esc(r.currency)} / ${esc(r.country)} / ${esc(r.region)}</td><td>${esc(r.cutoff)}<br>${esc(r.zone)}</td><td>+${esc(r.offsetDays)}</td><td>${r.holidays.length?`<details><summary>${r.holidays.length} 个节假日</summary>${r.holidays.map(day=>`<div>${esc(day)}</div>`).join('')}</details>`:'仅周末'}</td><td><button type="button" class="btn secondary tiny" data-schedule-edit="${index}">维护</button></td></tr>`).join('')||'<tr><td colspan="6">该合作方暂无覆盖行，请先在“业务覆盖”页签新增。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">截单与日历存储在 C3 业务覆盖行中；新增或删除覆盖行在“业务覆盖”页签管理，节假日可在编辑弹窗中维护并保存。</div><div id="schedulePageGood" class="good" role="status">${esc(scheduleGood)}</div><div id="scheduleFormPanel"></div>`;
+    $('schedulesView').innerHTML = `<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 截单与工作日日历</h2><div class="muted">配置版本 ${data.revision} · 每条 C3 覆盖行独立维护</div></div><button type="button" class="btn" data-schedule-new>＋ 新增截单与日历</button></div>`
+      + `<div class="tablewrap"><table><thead><tr><th>覆盖行</th><th>币种 / 国家 / 地区</th><th>截单 / 时区</th><th>偏移工作日</th><th>节假日日历</th><th>操作</th></tr></thead><tbody>${rows.map(({index,reach:r})=>`<tr><td>#${index+1}</td><td>${esc(r.currency)} / ${esc(r.country)} / ${esc(r.region)}</td><td>${esc(r.cutoff)}<br>${esc(r.zone)}</td><td>+${esc(r.offsetDays)}</td><td>${r.holidays.length||(r.annualHolidays||[]).length?`<details><summary>${r.holidays.length} 个指定日期 · ${(r.annualHolidays||[]).length} 个每年重复</summary>${r.holidays.map(day=>`<div>${esc(day)}</div>`).join('')}${(r.annualHolidays||[]).map(day=>`<div>每年 ${esc(day)}</div>`).join('')}</details>`:'仅周末'}</td><td><button type="button" class="btn secondary tiny" data-schedule-edit="${index}">维护</button> <button type="button" class="btn secondary tiny" data-schedule-delete="${index}">删除</button></td></tr>`).join('')||'<tr><td colspan="6">该合作方暂无截单与日历配置，可点击右上角新增。</td></tr>'}</tbody></table></div>`
+      + `<div class="notice">截单与日历存储在 C3 业务覆盖行中。新增会同时创建覆盖行和默认限额；删除会一并删除该行的 C3 覆盖与 C6 限额，操作前会再次确认。</div><div id="schedulePageGood" class="good" role="status">${esc(scheduleGood)}</div><div id="schedulePageError" class="err" role="alert"></div><div id="scheduleFormPanel"></div>`;
     prepareTabEditor('schedulesView', 'scheduleFormPanel', '截单与工作日日历');
 }
-function renderScheduleForm(entry) {
-    const r=entry.reach;
-    $('scheduleFormPanel').dataset.index=entry.index;
-    $('scheduleFormPanel').innerHTML=`<form id="providerScheduleForm" class="panel" style="background:#f8fbff" novalidate><h2>覆盖行 #${entry.index+1} · ${esc(r.currency)} / ${esc(r.country)} / ${esc(r.region)}</h2><div class="layout3"><div class="field"><label>截单时区 *</label><input name="zone" value="${esc(r.zone)}" required></div><div class="field"><label>截单时间 *</label><input name="cutoff" type="time" step="1" value="${esc(r.cutoff)}" required></div><div class="field"><label>起息偏移工作日 *</label><input name="offsetDays" type="number" min="0" max="5" value="${esc(r.offsetDays)}" required></div></div><div class="field" style="margin-top:12px"><label>节假日（每行一个日期；可新增或删去日期）</label><textarea name="holidays" placeholder="2026-12-25">${esc(r.holidays.join('\n'))}</textarea></div><div id="schedulePageError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存截单与日历</button><button type="button" class="btn secondary" data-schedule-cancel>取消</button></div></form>`;
+function renderScheduleForm(entry = null) {
+    const r=entry?.reach || {currency:'USD',country:'ALL',region:'ALL',bics:[],charges:['OUR','SHA','BEN'],zone:'Asia/Hong_Kong',cutoff:'17:00',offsetDays:0,perPaymentUsd:2000000,dailyUsd:10000000,holidays:[],annualHolidays:[],enabled:true};
+    const currencies=[...new Set([...(scheduleListing?.currencies||[]),r.currency])].filter(Boolean).sort();
+    const createFields=entry?'':`<div class="notice">新增截单日历会同时创建一条 C3 业务覆盖行和 C6 默认限额。请填写该行的匹配范围。</div><div class="layout3"><div class="field"><label>交易币种 *</label><select name="currency" required>${currencies.map(c=>`<option value="${esc(c)}"${c===r.currency?' selected':''}>${esc(c)}</option>`).join('')}</select></div><div class="field"><label>受益行国家 *</label><input name="country" maxlength="3" value="ALL" required></div><div class="field"><label>受益人地区 *</label><input name="region" maxlength="6" value="ALL" required></div><div class="field"><label>银行范围 *</label><select name="bankScope"><option value="ALL">ALL · 全部银行</option><option value="LIST">LIST · 指定 BIC8</option></select></div><div class="field"><label>BIC8 列表（LIST 时必填）</label><input name="bics" placeholder="ICBKCNBJ, BKCHCNBJ"></div><div class="field"><label>单笔最大限额 USD *</label><input name="perPaymentUsd" type="number" min="0" step="0.01" value="${r.perPaymentUsd}" required></div><div class="field"><label>每日最大限额 USD *</label><input name="dailyUsd" type="number" min="0" step="0.01" value="${r.dailyUsd}" required></div></div><div class="field" style="margin-top:12px"><label>支持的扣费方式 *</label><div class="checks">${r.charges.map(c=>`<label><input type="checkbox" name="charges" value="${c}" checked>${c}</label>`).join('')}</div></div>`;
+    scheduleDraft={dates:new Set(r.holidays||[]),annual:new Set(r.annualHolidays||[]),month:hkDateTime().slice(0,7),mode:'once'};
+    $('scheduleFormPanel').dataset.index=entry?.index??'';
+    $('scheduleFormPanel').innerHTML=`<form id="providerScheduleForm" class="panel" style="background:#f8fbff" novalidate><h2>${entry?`覆盖行 #${entry.index+1} · ${esc(r.currency)} / ${esc(r.country)} / ${esc(r.region)}`:`新增截单与工作日日历 · ${esc(code)}`}</h2>${createFields}<div class="layout3"><div class="field"><label>截单时区 *</label><input name="zone" value="${esc(r.zone)}" required></div><div class="field"><label>截单时间 *</label><input name="cutoff" type="time" step="1" value="${esc(r.cutoff)}" required></div><div class="field"><label>起息偏移工作日 *</label><input name="offsetDays" type="number" min="0" max="5" value="${esc(r.offsetDays)}" required></div></div><div style="margin-top:15px"><b>节假日日历</b><div class="muted">选择月份，点选日期；指定年份只影响该年，每年重复会影响所有未来年份的同一月日。周六、周日默认不计工作日。</div><div class="schedule-mode"><label><input type="radio" name="scheduleHolidayMode" value="once" checked> 仅此年日期</label><label><input type="radio" name="scheduleHolidayMode" value="annual"> 每年重复（月日）</label></div><div id="scheduleCalendar" class="schedule-calendar"></div><div id="scheduleSelectedDates" style="margin-top:14px"></div></div><div id="scheduleFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存截单与日历</button><button type="button" class="btn secondary" data-schedule-cancel>取消</button></div></form>`;
+    renderScheduleCalendar();
     openTabEditor('scheduleFormPanel');
 }
 
@@ -818,23 +843,84 @@ $('agreementsView').addEventListener('submit',async e=>{
         catch(failure){error.textContent=failure.message;save.disabled=false;}
     }
 });
-$('schedulesView').addEventListener('click', e => {
-    if(e.target.closest('[data-schedule-cancel]')){closeTabEditor('scheduleFormPanel');return;}
+$('schedulesView').addEventListener('click', async e => {
+    if(e.target.closest('[data-schedule-new]')){renderScheduleForm();return;}
+    if(e.target.closest('[data-schedule-cancel]')){closeTabEditor('scheduleFormPanel');scheduleDraft=null;return;}
+    const monthButton=e.target.closest('[data-schedule-month]');
+    if(monthButton&&scheduleDraft){
+        const [year,month]=scheduleDraft.month.split('-').map(Number);
+        scheduleDraft.month=new Date(Date.UTC(year,month-1+Number(monthButton.dataset.scheduleMonth),1)).toISOString().slice(0,7);
+        renderScheduleCalendar();return;
+    }
+    const dayButton=e.target.closest('[data-schedule-day]');
+    if(dayButton&&scheduleDraft){
+        const day=dayButton.dataset.scheduleDay,key=scheduleDraft.mode==='annual'?day.slice(5):day;
+        const selected=scheduleDraft.mode==='annual'?scheduleDraft.annual:scheduleDraft.dates;
+        selected.has(key)?selected.delete(key):selected.add(key);
+        renderScheduleCalendar();return;
+    }
+    const remove=e.target.closest('[data-schedule-remove]');
+    if(remove&&scheduleDraft){
+        const [kind,day]=remove.dataset.scheduleRemove.split(':');
+        (kind==='annual'?scheduleDraft.annual:scheduleDraft.dates).delete(day);
+        renderScheduleCalendar();return;
+    }
+    const removeRow=e.target.closest('[data-schedule-delete]');
+    if(removeRow){
+        const index=Number(removeRow.dataset.scheduleDelete);
+        const entry=scheduleListing.rows.find(item=>item.index===index&&item.reach.provider===code);
+        if(!entry||!confirm(`确定删除 ${code} 的截单与日历 #${index+1}？对应 C3 覆盖行和 C6 限额也会同时删除。`))return;
+        removeRow.disabled=true;
+        try{
+            const current=await api('/c3/reaches');
+            const found=current.rows.find(item=>item.index===index&&item.reach.provider===code);
+            if(current.revision!==scheduleListing.revision||!found||JSON.stringify(found.reach)!==JSON.stringify(entry.reach))throw new Error('配置已更新，请刷新后重试');
+            reachListing=current;
+            await deleteReach(index,found);
+            markChanged();scheduleGood=`覆盖行 #${index+1} 的截单与日历已删除。`;scheduleDraft=null;await activate('schedules',true);
+        }catch(error){$('schedulePageError').textContent=error.message;removeRow.disabled=false;}
+        return;
+    }
     const edit=e.target.closest('[data-schedule-edit]');if(!edit)return;
     const entry=scheduleListing.rows.find(item=>item.index===Number(edit.dataset.scheduleEdit)&&item.reach.provider===code);
     if(entry){renderScheduleForm(entry);}
 });
+$('schedulesView').addEventListener('change',e=>{
+    if(!scheduleDraft)return;
+    if(e.target.name==='scheduleHolidayMode')scheduleDraft.mode=e.target.value;
+    if(e.target.name==='calendarMonth'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)){
+        scheduleDraft.month=e.target.value;renderScheduleCalendar();
+    }
+});
 $('schedulesView').addEventListener('submit',async e=>{
     if(e.target.id!=='providerScheduleForm')return;
     e.preventDefault();
-    const form=e.target,values=Object.fromEntries(new FormData(form).entries()),error=$('schedulePageError');
-    const index=Number($('scheduleFormPanel').dataset.index);
-    const entry=scheduleListing.rows.find(item=>item.index===index&&item.reach.provider===code);
-    if(!entry){error.textContent='覆盖行已变化，请刷新后重试';return;}
-    const holidays=values.holidays.split(/[,\s]+/).map(day=>day.trim()).filter(Boolean);
-    if(holidays.some(day=>!/^\d{4}-\d{2}-\d{2}$/.test(day))){error.textContent='节假日请使用 YYYY-MM-DD 格式';return;}
+    const form=e.target,values=Object.fromEntries(new FormData(form).entries()),error=$('scheduleFormError');
+    const rawIndex=$('scheduleFormPanel').dataset.index;
+    const index=rawIndex===''?null:Number(rawIndex);
+    const entry=index===null?null:scheduleListing.rows.find(item=>item.index===index&&item.reach.provider===code);
+    if(index!==null&&!entry){error.textContent='覆盖行已变化，请刷新后重试';return;}
+    if(!scheduleDraft){error.textContent='日历未加载，请重新打开编辑弹窗';return;}
+    const holidays=[...scheduleDraft.dates].sort(),annualHolidays=[...scheduleDraft.annual].sort();
+    if(!values.zone.trim()||!values.cutoff||values.offsetDays===''||!Number.isInteger(Number(values.offsetDays))||Number(values.offsetDays)<0||Number(values.offsetDays)>5){error.textContent='请填写有效的截单时区、时间和 0–5 个偏移工作日';return;}
+    let reach=null,bankScope=null;
+    if(index===null){
+        const country=values.country?.trim().toUpperCase(),region=values.region?.trim().toUpperCase();
+        const charges=[...form.querySelectorAll('[name="charges"]:checked')].map(input=>input.value);
+        bankScope=values.bankScope;
+        const bics=bankScope==='LIST'?values.bics.toUpperCase().split(/[,\s]+/).map(x=>x.trim()).filter(Boolean):[];
+        if(!values.currency||!country||!region){error.textContent='请填写币种、受益行国家和地区';return;}
+        if(!charges.length){error.textContent='至少选择一种扣费方式';return;}
+        if(bankScope==='LIST'&&!bics.length){error.textContent='LIST 范围至少填写一个 BIC8';return;}
+        if(values.perPaymentUsd===''||values.dailyUsd===''||Number(values.perPaymentUsd)<0||Number(values.dailyUsd)<0||!Number.isFinite(Number(values.perPaymentUsd))||!Number.isFinite(Number(values.dailyUsd))){error.textContent='单笔和每日限额必须为非负数字';return;}
+        reach={provider:code,currency:values.currency,country,region,bics,charges,enabled:true,zone:values.zone.trim(),cutoff:values.cutoff,offsetDays:Number(values.offsetDays),perPaymentUsd:Number(values.perPaymentUsd),dailyUsd:Number(values.dailyUsd),holidays,annualHolidays};
+    }
     const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
-    try{await api('/c5/schedules',{method:'PUT',body:JSON.stringify({revision:scheduleListing.revision,index,zone:values.zone.trim(),cutoff:values.cutoff,offsetDays:Number(values.offsetDays),holidays})});markChanged();scheduleGood=`覆盖行 #${index+1} 的截单与日历已保存。`;await activate('schedules',true);}
+    try{
+        if(index===null)await api('/c3/reaches',{method:'POST',body:JSON.stringify({revision:scheduleListing.revision,index:null,bankScope,reach})});
+        else await api('/c5/schedules',{method:'PUT',body:JSON.stringify({revision:scheduleListing.revision,index,zone:values.zone.trim(),cutoff:values.cutoff,offsetDays:Number(values.offsetDays),holidays,annualHolidays})});
+        markChanged();scheduleGood=index===null?'已新增截单与日历。':`覆盖行 #${index+1} 的截单与日历已保存。`;scheduleDraft=null;await activate('schedules',true);
+    }
     catch(failure){error.textContent=failure.message;save.disabled=false;}
 });
 // MTD 表单：读取当前输入；任一字段变化后刷新标题、提示与「删除此行」的可用状态

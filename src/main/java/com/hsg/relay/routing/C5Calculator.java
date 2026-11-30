@@ -29,7 +29,12 @@ public final class C5Calculator {
     }
 
     public static void validate(String zone, LocalTime cutoff, Integer offset, List<LocalDate> holidays) {
-        if (zone == null || zone.isBlank() || cutoff == null || offset == null || holidays == null)
+        validate(zone, cutoff, offset, holidays, List.of());
+    }
+
+    public static void validate(String zone, LocalTime cutoff, Integer offset, List<LocalDate> holidays,
+                                List<String> annualHolidays) {
+        if (zone == null || zone.isBlank() || cutoff == null || offset == null || holidays == null || annualHolidays == null)
             throw new IllegalArgumentException("时区、截单时间、起息偏移及节假日列表必填");
         try {
             ZoneId.of(zone);
@@ -39,16 +44,24 @@ public final class C5Calculator {
         if (offset < 0 || offset > 5) throw new IllegalArgumentException("起息日偏移必须为0–5个工作日");
         if (holidays.stream().anyMatch(Objects::isNull) || new HashSet<>(holidays).size() != holidays.size())
             throw new IllegalArgumentException("节假日不可为空或重复");
+        if (annualHolidays.stream().anyMatch(Objects::isNull) || new HashSet<>(annualHolidays).size() != annualHolidays.size())
+            throw new IllegalArgumentException("每年重复节假日不可为空或重复");
+        for (String day : annualHolidays) {
+            if (!day.matches("\\d{2}-\\d{2}")) throw new IllegalArgumentException("每年重复节假日须为 MM-DD");
+            try { MonthDay.parse("--" + day); }
+            catch (DateTimeException ex) { throw new IllegalArgumentException("无效的每年重复节假日：" + day); }
+        }
     }
 
-    private static boolean business(LocalDate date, Set<LocalDate> holidays) {
-        return date.getDayOfWeek().getValue() <= 5 && !holidays.contains(date);
+    private static boolean business(LocalDate date, Set<LocalDate> holidays, Set<String> annualHolidays) {
+        return date.getDayOfWeek().getValue() <= 5 && !holidays.contains(date)
+                && !annualHolidays.contains(String.format("%02d-%02d", date.getMonthValue(), date.getDayOfMonth()));
     }
 
-    private static LocalDate addBusiness(LocalDate date, int days, Set<LocalDate> holidays) {
+    private static LocalDate addBusiness(LocalDate date, int days, Set<LocalDate> holidays, Set<String> annualHolidays) {
         while (days > 0) {
             date = date.plusDays(1);
-            if (business(date, holidays)) days--;
+            if (business(date, holidays, annualHolidays)) days--;
         }
         return date;
     }
@@ -58,28 +71,39 @@ public final class C5Calculator {
      * 请求起息日落在非工作日时，从它之后的第一个工作日起数（例：周六请求、周二是最早起息日 → 延迟 2 个工作日：周一、周二）。
      */
     static long businessDaysBetween(LocalDate start, LocalDate end, Set<LocalDate> holidays) {
+        return businessDaysBetween(start, end, holidays, Set.of());
+    }
+
+    static long businessDaysBetween(LocalDate start, LocalDate end, Set<LocalDate> holidays, Set<String> annualHolidays) {
         if (!end.isAfter(start)) return 0;
         long days = ChronoUnit.DAYS.between(start, end), total = (days / 7) * 5;
         for (int i = 1; i <= days % 7; i++) if (start.plusDays(i).getDayOfWeek().getValue() <= 5) total++;
-        return total - holidays.stream().filter(d -> d.isAfter(start) && !d.isAfter(end) && d.getDayOfWeek().getValue() <= 5).count();
+        Set<LocalDate> closed = new HashSet<>(holidays);
+        for (int year = start.getYear(); year <= end.getYear(); year++)
+            for (String day : annualHolidays) {
+                MonthDay monthDay = MonthDay.parse("--" + day);
+                if (monthDay.isValidYear(year)) closed.add(monthDay.atYear(year));
+            }
+        return total - closed.stream().filter(d -> d.isAfter(start) && !d.isAfter(end) && d.getDayOfWeek().getValue() <= 5).count();
     }
 
     public static Result calculate(Reach reach, ZonedDateTime at, LocalDate requested) {
-        validate(reach.zone(), reach.cutoff(), reach.offsetDays(), reach.holidays());
+        validate(reach.zone(), reach.cutoff(), reach.offsetDays(), reach.holidays(), reach.annualHolidays());
         if (at == null) at = ZonedDateTime.now(HK);
         if (requested == null) requested = at.withZoneSameInstant(HK).toLocalDate();
         ZonedDateTime local = at.withZoneSameInstant(ZoneId.of(reach.zone()));
         Set<LocalDate> holidays = new HashSet<>(reach.holidays());
-        boolean working = business(local.toLocalDate(), holidays), before = local.toLocalTime().isBefore(reach.cutoff());
+        Set<String> annualHolidays = new HashSet<>(reach.annualHolidays());
+        boolean working = business(local.toLocalDate(), holidays, annualHolidays), before = local.toLocalTime().isBefore(reach.cutoff());
         LocalDate base = local.toLocalDate();
         String reason = "BEFORE_CUTOFF";
         if (!working || !before) {
-            base = addBusiness(base, 1, holidays);
+            base = addBusiness(base, 1, holidays, annualHolidays);
             reason = !working ? "NOT_BUSINESS_DAY" : "AT_OR_AFTER_CUTOFF";
         }
-        LocalDate earliest = addBusiness(base, reach.offsetDays(), holidays);
+        LocalDate earliest = addBusiness(base, reach.offsetDays(), holidays, annualHolidays);
         // 候选起息日 = max(请求起息日, 最早可实现起息日)；延迟按适用日历里的工作日数计（请求日早于最早日时才有延迟）
-        long delay = businessDaysBetween(requested, earliest, holidays);
+        long delay = businessDaysBetween(requested, earliest, holidays, annualHolidays);
         return new Result(local, working, before, reason, base, earliest, requested, earliest.isAfter(requested) ? earliest : requested, delay);
     }
 }

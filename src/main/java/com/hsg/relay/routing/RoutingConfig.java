@@ -15,7 +15,19 @@ public record RoutingConfig(Map<String, BigDecimal> hkdRates, List<Reach> reache
     public record Reach(String provider, String currency, String country, String region, List<String> bics,
                         List<String> charges,
                         String zone, LocalTime cutoff, int offsetDays, BigDecimal perPaymentUsd, BigDecimal dailyUsd,
-                        List<LocalDate> holidays, Boolean enabled) {
+                        List<LocalDate> holidays, Boolean enabled, List<String> annualHolidays) {
+        public Reach {
+            // 旧配置没有 annualHolidays，读取时视作空列表。
+            if (annualHolidays == null) annualHolidays = List.of();
+        }
+
+        public Reach(String provider, String currency, String country, String region, List<String> bics,
+                     List<String> charges, String zone, LocalTime cutoff, int offsetDays,
+                     BigDecimal perPaymentUsd, BigDecimal dailyUsd, List<LocalDate> holidays, Boolean enabled) {
+            this(provider, currency, country, region, bics, charges, zone, cutoff, offsetDays,
+                    perPaymentUsd, dailyUsd, holidays, enabled, List.of());
+        }
+
         public boolean active() {
             return !Boolean.FALSE.equals(enabled);
         }

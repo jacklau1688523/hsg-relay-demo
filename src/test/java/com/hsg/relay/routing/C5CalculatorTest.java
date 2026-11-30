@@ -58,6 +58,30 @@ class C5CalculatorTest {
     }
 
     @Test
+    void annualHolidayAppliesInFutureYearsAndDelaySkipsIt() {
+        Reach original = row(0);
+        Reach recurring = new Reach(original.provider(), original.currency(), original.country(), original.region(),
+                original.bics(), original.charges(), original.zone(), original.cutoff(), original.offsetDays(),
+                original.perPaymentUsd(), original.dailyUsd(), original.holidays(), original.enabled(), List.of("10-01"));
+        var first = calculate(recurring, "2026-10-01T10:00:00+08:00", "2026-09-30");
+        assertThat(first.currentBusinessDay()).isFalse();
+        assertThat(first.earliestValueDate()).isEqualTo("2026-10-02");
+        assertThat(first.delayBusinessDays()).isEqualTo(1);
+        var nextYear = calculate(recurring, "2027-10-01T10:00:00+08:00", "2027-09-30");
+        assertThat(nextYear.currentBusinessDay()).isFalse();
+        assertThat(nextYear.earliestValueDate()).isEqualTo("2027-10-04");
+        assertThat(nextYear.delayBusinessDays()).isEqualTo(1);
+    }
+
+    @Test
+    void annualHolidayMustBeValidMonthAndDay() {
+        assertThatThrownBy(() -> C5Calculator.validate("Asia/Hong_Kong", LocalTime.NOON, 0,
+                List.of(), List.of("02-30"))).hasMessageContaining("无效的每年重复节假日");
+        assertThat(C5Calculator.businessDaysBetween(LocalDate.parse("2026-09-30"), LocalDate.parse("2026-10-02"),
+                Set.of(LocalDate.parse("2026-10-01")), Set.of("10-01"))).isEqualTo(1);
+    }
+
+    @Test
     void futureRequestKeepsRequestedDateAndHasNoDelay() {
         var r = calculate(row(5), "2026-11-20T10:00:00+08:00", "2026-12-10");
         assertThat(r.candidateValueDate()).isEqualTo("2026-12-10");

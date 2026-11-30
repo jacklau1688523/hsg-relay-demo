@@ -74,7 +74,7 @@ public class C3Service {
         if (index < 0 || index >= cv.config().reaches().size()) throw new IllegalArgumentException("覆盖行不存在");
         var rows = new ArrayList<>(cv.config().reaches());
         Reach r = rows.get(index);
-        rows.set(index, new Reach(r.provider(), r.currency(), r.country(), r.region(), r.bics(), r.charges(), r.zone(), r.cutoff(), r.offsetDays(), r.perPaymentUsd(), r.dailyUsd(), r.holidays(), !r.active()));
+        rows.set(index, new Reach(r.provider(), r.currency(), r.country(), r.region(), r.bics(), r.charges(), r.zone(), r.cutoff(), r.offsetDays(), r.perPaymentUsd(), r.dailyUsd(), r.holidays(), !r.active(), r.annualHolidays()));
         routing.saveConfig(new RoutingService.ConfigView(cv.revision(), cv.config().withReaches(rows)));
         return list();
     }
