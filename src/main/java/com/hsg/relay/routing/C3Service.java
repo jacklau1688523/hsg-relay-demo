@@ -60,6 +60,9 @@ public class C3Service {
         if (in.index() == null) rows.add(in.reach());
         else {
             if (in.index() < 0 || in.index() >= rows.size()) throw new IllegalArgumentException("覆盖行不存在");
+            // 编辑只替换这一行的内容：覆盖行不能被改挂到别的合作方，其余行和当日 / 当月累计都不动
+            if (!rows.get(in.index()).provider().equals(in.reach().provider()))
+                throw new IllegalArgumentException("覆盖行所属合作方不可修改");
             rows.set(in.index(), in.reach());
         }
         routing.saveConfig(new RoutingService.ConfigView(cv.revision(), cv.config().withReaches(rows)));

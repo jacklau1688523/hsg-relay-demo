@@ -348,12 +348,97 @@ function renderSchedules(data) {
 function renderScheduleForm(entry = null) {
     const r=entry?.reach || {currency:'USD',country:'ALL',region:'ALL',bics:[],charges:['OUR','SHA','BEN'],zone:'Asia/Hong_Kong',cutoff:'17:00',offsetDays:0,perPaymentUsd:2000000,dailyUsd:10000000,holidays:[],annualHolidays:[],enabled:true};
     const currencies=[...new Set([...(scheduleListing?.currencies||[]),r.currency])].filter(Boolean).sort();
-    const createFields=entry?'':`<div class="notice">新增截单日历会同时创建一条 C3 业务覆盖行和 C6 默认限额。请填写该行的匹配范围。</div><div class="layout3"><div class="field"><label>交易币种 *</label><select name="currency" required>${currencies.map(c=>`<option value="${esc(c)}"${c===r.currency?' selected':''}>${esc(c)}</option>`).join('')}</select></div><div class="field"><label>受益行国家 *</label><input name="country" maxlength="3" value="ALL" required></div><div class="field"><label>受益人地区 *</label><input name="region" maxlength="6" value="ALL" required></div><div class="field"><label>银行范围 *</label><select name="bankScope"><option value="ALL">ALL · 全部银行</option><option value="LIST">LIST · 指定 BIC8</option></select></div><div class="field"><label>BIC8 列表（LIST 时必填）</label><input name="bics" placeholder="ICBKCNBJ, BKCHCNBJ"></div><div class="field"><label>单笔最大限额 USD *</label><input name="perPaymentUsd" type="number" min="0" step="0.01" value="${r.perPaymentUsd}" required></div><div class="field"><label>每日最大限额 USD *</label><input name="dailyUsd" type="number" min="0" step="0.01" value="${r.dailyUsd}" required></div></div><div class="field" style="margin-top:12px"><label>支持的扣费方式 *</label><div class="checks">${r.charges.map(c=>`<label><input type="checkbox" name="charges" value="${c}" checked>${c}</label>`).join('')}</div></div>`;
+    // 新增和编辑用同一组字段：新增用业务默认值，编辑回显已有数据。只有版本号、创建信息等管理字段不在表单里。
+    const isNew=!entry,bankScope=r.bics?.length?'LIST':'ALL';
+    const createFields=`<div class="notice">${isNew?'新增截单日历会同时创建一条 C3 业务覆盖行（含默认限额）。请填写该行的匹配范围。':'覆盖行的匹配范围、限额、扣费方式和截单日历都可以在这里修改。'}</div><div class="layout3"><div class="field"><label>交易币种 *</label><input name="currency" list="scheduleCurrencyOptions" value="${esc(r.currency)}" maxlength="3" required autocomplete="off"><datalist id="scheduleCurrencyOptions">${currencies.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="field"><label>受益行国家 *（可输入搜索）</label><input name="country" list="scheduleCountryOptions" value="${esc(r.country)}" maxlength="2" required autocomplete="off"><datalist id="scheduleCountryOptions"><option value="ALL">全部国家</option>${scheduleCountries.map(c=>`<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('')}</datalist></div><div class="field"><label>受益人地区 *</label><input name="region" value="${esc(r.region)}" maxlength="6" required autocomplete="off"><div class="muted">ALL 或 ISO 3166-2 编码，须属于所选国家；国家为 ALL 时只能为 ALL。</div></div><div class="field"><label>银行范围 *</label><select name="bankScope"><option value="ALL"${bankScope==='ALL'?' selected':''}>ALL · 全部银行</option><option value="LIST"${bankScope==='LIST'?' selected':''}>LIST · 指定 BIC8</option></select></div><div class="field" data-schedule-bics><label>BIC8 列表（LIST 时必填）</label><input name="bics" value="${esc((r.bics||[]).join(', '))}" placeholder="ICBKCNBJ, BKCHCNBJ" autocomplete="off"><div class="muted">逗号或空格分隔；保存时统一大写并去重。</div></div><div class="field"><label>单笔最大限额 USD *</label><input name="perPaymentUsd" inputmode="decimal" value="${esc(r.perPaymentUsd??'')}" required autocomplete="off"></div><div class="field"><label>每日最大限额 USD *</label><input name="dailyUsd" inputmode="decimal" value="${esc(r.dailyUsd??'')}" required autocomplete="off"></div></div><div class="field" style="margin-top:12px"><label>支持的扣费方式 *（至少一种）</label><div class="checks">${['OUR','SHA','BEN'].map(c=>`<label><input type="checkbox" name="charges" value="${c}"${r.charges.includes(c)?' checked':''}>${c}</label>`).join('')}</div></div>`;
+    if(!scheduleCountries.length&&!$('scheduleCountryOptions'))scheduleLoadCountries();
     scheduleDraft={dates:new Set(r.holidays||[]),annual:new Set(r.annualHolidays||[]),month:hkDateTime().slice(0,7),mode:'once',reach:r};
     $('scheduleFormPanel').dataset.index=entry?.index??'';
-    $('scheduleFormPanel').innerHTML=`<form id="providerScheduleForm" class="panel" style="background:#f8fbff" novalidate><h2>${entry?`覆盖行 #${entry.index+1} · ${esc(r.currency)} / ${esc(r.country)} / ${esc(r.region)}`:`新增截单与工作日日历 · ${esc(code)}`}</h2>${createFields}<div class="layout3"><div class="field"><label>截单时区 *</label><input name="zone" value="${esc(r.zone)}" required></div><div class="field"><label>截单时间 *</label><input name="cutoff" type="time" step="1" value="${esc(r.cutoff)}" required></div><div class="field"><label>起息偏移工作日 *</label><input name="offsetDays" type="number" min="0" max="5" value="${esc(r.offsetDays)}" required></div></div><div style="margin-top:15px"><b>节假日日历</b><div class="muted">选择月份，点选日期；指定年份只影响该年，每年重复会影响所有未来年份的同一月日。周六、周日默认不计工作日。「全年日历批量选择」在弹窗里一次勾选某一年的指定日期，和这里的单月日历是同一份数据。</div><div class="schedule-mode"><label><input type="radio" name="scheduleHolidayMode" value="once" checked> 仅此年日期</label><label><input type="radio" name="scheduleHolidayMode" value="annual"> 每年重复（月日）</label><label><input type="radio" name="scheduleHolidayMode" value="year"> 全年日历批量选择</label></div><div id="scheduleCalendar" class="schedule-calendar"></div><div id="scheduleSelectedDates" style="margin-top:14px"></div></div><div id="scheduleFormGood" class="good" role="status"></div><div id="scheduleFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存截单与日历</button><button type="button" class="btn secondary" data-schedule-cancel>取消</button></div></form>`;
+    $('scheduleFormPanel').innerHTML=`<form id="providerScheduleForm" class="panel" style="background:#f8fbff" novalidate><h2>${isNew?`新增截单与工作日日历 · ${esc(code)}`:`编辑截单与工作日日历 · 覆盖行 #${entry.index+1} · ${esc(code)}`}</h2>${createFields}<div class="layout3"><div class="field"><label>截单时区 *（IANA）</label><input name="zone" value="${esc(r.zone)}" required autocomplete="off" placeholder="Asia/Hong_Kong"></div><div class="field"><label>截单时间 *</label><input name="cutoff" type="time" step="1" value="${esc(r.cutoff)}" required placeholder="HH:mm:ss"></div><div class="field"><label>起息偏移工作日 *</label><input name="offsetDays" type="number" min="0" max="5" step="1" value="${esc(r.offsetDays)}" required></div></div><div style="margin-top:15px"><b>节假日日历</b><div class="muted">选择月份，点选日期；指定年份只影响该年，每年重复会影响所有未来年份的同一月日。周六、周日默认不计工作日。「全年日历批量选择」在弹窗里一次勾选某一年的指定日期，和这里的单月日历是同一份数据。</div><div class="schedule-mode"><label><input type="radio" name="scheduleHolidayMode" value="once" checked> 仅此年日期</label><label><input type="radio" name="scheduleHolidayMode" value="annual"> 每年重复（月日）</label><label><input type="radio" name="scheduleHolidayMode" value="year"> 全年日历批量选择</label></div><div id="scheduleCalendar" class="schedule-calendar"></div><div id="scheduleSelectedDates" style="margin-top:14px"></div></div><div id="scheduleFormGood" class="good" role="status"></div><div id="scheduleFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存截单与日历</button><button type="button" class="btn secondary" data-schedule-cancel>取消</button></div></form>`;
     renderScheduleCalendar();
     openTabEditor('scheduleFormPanel');
+    scheduleScopeSync(scheduleForm());
+}
+// 保存后后台静默刷新 C3 覆盖列表、C6 限额列表和变更记录，页面显示与后端保持一致（不切换当前页签）
+async function scheduleRefreshOthers(){
+    for(const tab of ['reaches','limits','audit']){
+        try{RENDER[tab](await LOAD[tab]());}catch(failure){/* 刷新失败不影响已完成的保存，切换页签时会重新加载 */}
+    }
+}
+// 国家字典（ALL + ISO 3166-1）来自 C2 监管规则的下拉项，只在第一次打开表单时加载；工程里没有地区字典，地区按 ISO 3166-2 格式校验。
+let scheduleCountries=[];
+async function scheduleLoadCountries(){
+    try{
+        const out=await api('/c2/regulatory-rules/options');
+        scheduleCountries=(out?.countries||[]).filter(c=>c&&c.code!=='ALL');
+        const list=$('scheduleCountryOptions');
+        if(list)list.innerHTML=`<option value="ALL">全部国家</option>${scheduleCountries.map(c=>`<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('')}`;
+    }catch(failure){/* 字典加载失败时国家仍可手工输入，由格式校验兜底 */}
+}
+const scheduleForm=()=>$('providerScheduleForm');
+// 国家 / 地区 / 银行范围联动：国家 ALL → 地区固定 ALL；国家变化 → 不属于新国家的地区回到 ALL；银行范围 ALL → BIC 不填、不参与匹配
+function scheduleScopeSync(form){
+    if(!form)return;
+    const country=(form.elements.country.value||'').trim().toUpperCase(),region=form.elements.region;
+    const all=country==='ALL';
+    region.readOnly=all;
+    if(all)region.value='ALL';
+    else if(region.value!=='ALL'&&!region.value.startsWith(country+'-'))region.value='ALL';
+    const bics=form.querySelector('[data-schedule-bics]'),listOnly=form.elements.bankScope.value!=='LIST';
+    bics.hidden=listOnly;bics.style.display=listOnly?'none':'';
+}
+const scheduleMoney=value=>String(value??'').trim();
+// 比较限额只在字符串层面处理（去掉小数点后多余的 0），不做浮点运算
+const scheduleMoneyKey=value=>{const m=/^(\d+)(?:\.(\d*))?$/.exec(scheduleMoney(value));return m?`${BigInt(m[1])}.${(m[2]||'').replace(/0+$/,'')}`:scheduleMoney(value);};
+const scheduleMoneyText=value=>{const m=/^(\d+)(?:\.(\d*))?$/.exec(scheduleMoney(value));return m?`${BigInt(m[1]).toLocaleString('en-US')}${m[2]?'.'+m[2]:''} USD`:scheduleMoney(value);};
+const scheduleParseBics=text=>[...new Set(text.toUpperCase().split(/[,\s;，；]+/).map(x=>x.trim()).filter(Boolean))];
+const scheduleZoneValid=zone=>{try{Intl.DateTimeFormat('en',{timeZone:zone}).format();return zone.includes('/')||zone==='UTC'||zone==='Asia/Hong_Kong';}catch(failure){return false;}};
+// 从表单读取并校验，新增和编辑走同一条路径；通过后返回提交给 POST /c3/reaches 的内容
+function scheduleRead(form,index){
+    const values=Object.fromEntries(new FormData(form).entries());
+    const zone=(values.zone||'').trim(),offset=Number(values.offsetDays);
+    if(!zone||!scheduleZoneValid(zone))return {error:'截单时区须为有效的 IANA 时区，例如 Asia/Hong_Kong'};
+    if(!/^([01]\d|2[0-3]):[0-5]\d:([0-5]\d)?$/.test(values.cutoff||''))return {error:'截单时间格式须为 HH:mm:ss'};
+    const cutoff=values.cutoff.length===5?values.cutoff+':00':values.cutoff;
+    if(values.offsetDays===''||!/^\d+$/.test(String(values.offsetDays).trim())||!Number.isInteger(offset)||offset<0||offset>5)return {error:'起息偏移工作日须为 0–5 的非负整数'};
+    const currency=(values.currency||'').trim().toUpperCase(),country=(values.country||'').trim().toUpperCase(),region=(values.region||'').trim().toUpperCase();
+    if(!/^[A-Z]{3}$/.test(currency))return {error:'交易币种须为三位大写编码'};
+    if(!/^(ALL|[A-Z]{2})$/.test(country))return {error:'受益行国家须为 ALL 或两位大写编码'};
+    if(!/^(ALL|[A-Z]{2}-[A-Z0-9]{1,3})$/.test(region))return {error:'受益人地区须为 ALL 或 ISO 3166-2 编码（如 CN-GD）'};
+    if(country==='ALL'&&region!=='ALL')return {error:'国家为 ALL 时地区只能为 ALL'};
+    if(country!=='ALL'&&region!=='ALL'&&!region.startsWith(country+'-'))return {error:'受益人地区须属于所选国家'};
+    const bankScope=values.bankScope;
+    const raw=values.bics||'',bics=bankScope==='LIST'?scheduleParseBics(raw):[];
+    if(bankScope==='LIST'&&!bics.length)return {error:'LIST 范围至少填写一个 BIC8'};
+    const bad=bankScope==='LIST'?raw.toUpperCase().split(/[,\s;，；]+/).map(x=>x.trim()).filter(Boolean).find(x=>!/^[A-Z]{6}[A-Z0-9]{2}$/.test(x)):'';
+    if(bad)return {error:`BIC8 格式不正确：${bad}（须为 8 位，如 ICBKCNBJ）`};
+    const charges=['OUR','SHA','BEN'].filter(c=>form.querySelector(`[name="charges"][value="${c}"]`).checked);
+    if(!charges.length)return {error:'至少选择一种扣费方式'};
+    for(const name of ['perPaymentUsd','dailyUsd'])if(!/^\d{1,13}(\.\d{1,2})?$/.test(scheduleMoney(values[name])))return {error:'单笔和每日限额必须为非负金额（最多两位小数，不超过 13 位整数）'};
+    // 限额以字符串提交，由服务端按 BigDecimal 解析，前端不做浮点运算
+    return {bankScope,reach:{provider:code,currency,country,region,bics,charges,zone,cutoff,offsetDays:offset,
+        perPaymentUsd:scheduleMoney(values.perPaymentUsd),dailyUsd:scheduleMoney(values.dailyUsd),
+        holidays:[...scheduleDraft.dates].sort(),annualHolidays:[...scheduleDraft.annual].sort(),
+        // 启用状态不在本表单里维护：原样带回，未改动就不变
+        enabled:scheduleDraft.reach.enabled??null}};
+}
+// 编辑时没有任何修改：不提交，避免白增一个配置版本（节假日按排序后的内容比较，限额按字符串比较，不做浮点运算）
+function scheduleUnchanged(before,read){
+    const sort=list=>JSON.stringify([...(list||[])].sort()),same=(a,b)=>String(a??'')===String(b??'');
+    return read.bankScope===(before.bics.length?'LIST':'ALL')&&['currency','country','region','zone','cutoff','perPaymentUsd','dailyUsd'].every(k=>same(before[k],read.reach[k]))
+        &&before.offsetDays===read.reach.offsetDays&&sort(before.bics)===sort(read.reach.bics)&&sort(before.charges)===sort(read.reach.charges)
+        &&sort(before.holidays)===sort(read.reach.holidays)&&sort(before.annualHolidays)===sort(read.reach.annualHolidays);
+}
+// 编辑时：币种 / 国家 / 地区 / 银行范围 / BIC8 / 限额有变化 → 保存前展示变更摘要（只读对比，不改任何数据）
+function scheduleChangeSummary(before,read){
+    const after=read.reach,lines=[];
+    const add=(label,a,b)=>{if(a!==b)lines.push(`${label}：${a||'—'} → ${b||'—'}`);};
+    add('交易币种',before.currency,after.currency);add('受益行国家',before.country,after.country);add('受益人地区',before.region,after.region);
+    add('银行范围',before.bics.length?'LIST':'ALL',read.bankScope);
+    if(read.bankScope==='LIST'&&JSON.stringify([...before.bics].sort())!==JSON.stringify(after.bics))add('BIC8 列表',before.bics.join(', '),after.bics.join(', '));
+    if(scheduleMoneyKey(before.perPaymentUsd)!==scheduleMoneyKey(after.perPaymentUsd))add('单笔限额',scheduleMoneyText(before.perPaymentUsd),scheduleMoneyText(after.perPaymentUsd));
+    if(scheduleMoneyKey(before.dailyUsd)!==scheduleMoneyKey(after.dailyUsd))add('每日限额',scheduleMoneyText(before.dailyUsd),scheduleMoneyText(after.dailyUsd));
+    return lines;
 }
 
 let feeListing = null, feeGood = '';
@@ -903,6 +988,7 @@ $('schedulesView').addEventListener('change',e=>{
         if(e.target.value==='year'){scheduleDraft.mode='once';openScheduleYear();return;}
         scheduleDraft.mode=e.target.value;
     }
+    if(['country','bankScope'].includes(e.target.name))scheduleScopeSync(e.target.form);
     if(e.target.name==='calendarMonth'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)){
         scheduleDraft.month=e.target.value;renderScheduleCalendar();
     }
@@ -916,25 +1002,22 @@ $('schedulesView').addEventListener('submit',async e=>{
     const entry=index===null?null:scheduleListing.rows.find(item=>item.index===index&&item.reach.provider===code);
     if(index!==null&&!entry){error.textContent='覆盖行已变化，请刷新后重试';return;}
     if(!scheduleDraft){error.textContent='日历未加载，请重新打开编辑弹窗';return;}
-    const holidays=[...scheduleDraft.dates].sort(),annualHolidays=[...scheduleDraft.annual].sort();
-    if(!values.zone.trim()||!values.cutoff||values.offsetDays===''||!Number.isInteger(Number(values.offsetDays))||Number(values.offsetDays)<0||Number(values.offsetDays)>5){error.textContent='请填写有效的截单时区、时间和 0–5 个偏移工作日';return;}
-    let reach=null,bankScope=null;
-    if(index===null){
-        const country=values.country?.trim().toUpperCase(),region=values.region?.trim().toUpperCase();
-        const charges=[...form.querySelectorAll('[name="charges"]:checked')].map(input=>input.value);
-        bankScope=values.bankScope;
-        const bics=bankScope==='LIST'?values.bics.toUpperCase().split(/[,\s]+/).map(x=>x.trim()).filter(Boolean):[];
-        if(!values.currency||!country||!region){error.textContent='请填写币种、受益行国家和地区';return;}
-        if(!charges.length){error.textContent='至少选择一种扣费方式';return;}
-        if(bankScope==='LIST'&&!bics.length){error.textContent='LIST 范围至少填写一个 BIC8';return;}
-        if(values.perPaymentUsd===''||values.dailyUsd===''||Number(values.perPaymentUsd)<0||Number(values.dailyUsd)<0||!Number.isFinite(Number(values.perPaymentUsd))||!Number.isFinite(Number(values.dailyUsd))){error.textContent='单笔和每日限额必须为非负数字';return;}
-        reach={provider:code,currency:values.currency,country,region,bics,charges,enabled:true,zone:values.zone.trim(),cutoff:values.cutoff,offsetDays:Number(values.offsetDays),perPaymentUsd:Number(values.perPaymentUsd),dailyUsd:Number(values.dailyUsd),holidays,annualHolidays};
+    // 新增和编辑：同一套校验、同一个接口。编辑时 POST /c3/reaches 带 index，服务端整体替换这一行（其余行、当日 / 当月累计不动）
+    const read=scheduleRead(form,index);
+    if(read.error){error.textContent=read.error;return;}
+    if(entry&&scheduleUnchanged(entry.reach,read)){
+        scheduleDraft=null;await activate('schedules',true);return;
+    }
+    if(entry){
+        const lines=scheduleChangeSummary(entry.reach,read);
+        if(lines.length&&!confirm(`即将修改覆盖行 #${index+1} 的匹配范围或限额：\n\n${lines.join('\n')}\n\n确定保存吗？`))return;
     }
     const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
     try{
-        if(index===null)await api('/c3/reaches',{method:'POST',body:JSON.stringify({revision:scheduleListing.revision,index:null,bankScope,reach})});
-        else await api('/c5/schedules',{method:'PUT',body:JSON.stringify({revision:scheduleListing.revision,index,zone:values.zone.trim(),cutoff:values.cutoff,offsetDays:Number(values.offsetDays),holidays,annualHolidays})});
-        markChanged();scheduleGood=index===null?'已新增截单与日历。':`覆盖行 #${index+1} 的截单与日历已保存。`;scheduleDraft=null;await activate('schedules',true);
+        // 服务端校验失败（版本过期、范围重复等）时不会写入任何内容，这里不会产生部分更新
+        const out=await api('/c3/reaches',{method:'POST',body:JSON.stringify({revision:scheduleListing.revision,index,bankScope:read.bankScope,reach:read.reach})});
+        scheduleListing=out;reachListing=out;
+        markChanged();scheduleGood=index===null?'已新增截单与日历。':`覆盖行 #${index+1} 的截单与日历已保存，配置版本 ${out.revision}。`;scheduleDraft=null;await activate('schedules',true);scheduleRefreshOthers();
     }
     catch(failure){error.textContent=failure.message;save.disabled=false;}
 });

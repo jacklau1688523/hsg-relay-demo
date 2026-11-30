@@ -10,7 +10,8 @@ const $ = id => document.getElementById(id), esc = v => String(v ?? '—').repla
 }[c]));
 
 async function api(path, options = {}) {
-    const r = await fetch('/api' + path, {...options, headers: {'Content-Type': 'application/json'}});
+    // 接口数据不进浏览器 HTTP 缓存：保存后立即重读列表 / 版本号时必须拿到服务端最新值
+    const r = await fetch('/api' + path, {...options, cache: 'no-store', headers: {'Content-Type': 'application/json'}});
     const data = await r.json();
     if (!r.ok) throw Error(data.error || data.message || `HTTP ${r.status}`);
     return data;

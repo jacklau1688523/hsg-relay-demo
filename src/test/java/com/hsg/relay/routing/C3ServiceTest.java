@@ -8,7 +8,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalTime;
+import java.time.*;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.*;
@@ -25,9 +25,88 @@ class C3ServiceTest {
     ObjectMapper json;
     @Autowired
     RuleAuditRepository audit;
+    @Autowired
+    C5Service c5;
 
     Reach row(String provider, String country, String region, List<String> bics) {
         return new Reach(provider, "USD", country, region, bics, List.of("SHA"), "Asia/Hong_Kong", LocalTime.of(16, 0), 2, BigDecimal.valueOf(5000), BigDecimal.valueOf(50000), List.of(), true);
+    }
+
+    // 合作方详情「截单与工作日日历」编辑：整行更新到原位置，不新增行，其它行和当日 / 当月累计不变，审计只追加
+    @Test
+    void fullEditOfScheduleRowUpdatesItInPlace() throws Exception {
+        var before = c3.list();
+        var target = before.rows().get(0).reach();
+        var others = before.rows().stream().filter(r -> r.index() != 0).map(C3Service.RowView::reach).toList();
+        var configBefore = routing.config();
+        long audits = audit.count();
+
+        // 前端提交的限额是字符串（不走浮点），由 JSON 按 BigDecimal 解析
+        var body = json.readTree("""
+                {"index":0,"bankScope":"LIST","reach":{"provider":"%s","currency":"HKD","country":"CN","region":"CN-GD",
+                 "bics":["ICBKCNBJ","BKCHCNBJ"],"charges":["OUR","BEN"],"zone":"Asia/Shanghai","cutoff":"16:30",
+                 "offsetDays":3,"perPaymentUsd":"3000000.50","dailyUsd":"20000000",
+                 "holidays":["2026-01-01"],"annualHolidays":["05-01"],"enabled":true}}
+                """.formatted(target.provider()));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) body).put("revision", before.revision());
+        var out = c3.save(json.treeToValue(body, C3Service.Save.class));
+
+        var saved = out.rows().get(0).reach();
+        assertThat(out.rows()).hasSize(before.rows().size());
+        assertThat(out.revision()).isEqualTo(before.revision() + 1);
+        assertThat(saved.currency()).isEqualTo("HKD");
+        assertThat(saved.country()).isEqualTo("CN");
+        assertThat(saved.region()).isEqualTo("CN-GD");
+        assertThat(saved.bics()).containsExactly("ICBKCNBJ", "BKCHCNBJ");
+        assertThat(saved.charges()).containsExactly("OUR", "BEN");
+        assertThat(saved.zone()).isEqualTo("Asia/Shanghai");
+        assertThat(saved.cutoff()).isEqualTo(LocalTime.of(16, 30));
+        assertThat(saved.offsetDays()).isEqualTo(3);
+        assertThat(saved.perPaymentUsd()).isEqualByComparingTo("3000000.50");
+        assertThat(saved.dailyUsd()).isEqualByComparingTo("20000000");
+        assertThat(saved.holidays()).containsExactly(LocalDate.parse("2026-01-01"));
+        assertThat(saved.annualHolidays()).containsExactly("05-01");
+        assertThat(saved.enabled()).isTrue();
+        assertThat(out.rows().stream().filter(r -> r.index() != 0).map(C3Service.RowView::reach).toList())
+                .usingRecursiveFieldByFieldElementComparator().containsExactlyElementsOf(others);
+        var configAfter = routing.config().config();
+        assertThat(configAfter.todayUsd()).isEqualTo(configBefore.config().todayUsd());
+        assertThat(configAfter.monthUsd()).isEqualTo(configBefore.config().monthUsd());
+        assertThat(configAfter.monthCount()).isEqualTo(configBefore.config().monthCount());
+        assertThat(configAfter.balances()).isEqualTo(configBefore.config().balances());
+        assertThat(configAfter.fees()).isEqualTo(configBefore.config().fees());
+        assertThat(audit.count()).isEqualTo(audits + 1);
+        assertThat(c5ReadsEditedRow(saved)).isTrue();
+    }
+
+    // 编辑冲突或不合法：明确报错，配置和审计都不变（没有部分更新）
+    @Test
+    void invalidEditIsRejectedWithoutPartialUpdate() {
+        var before = c3.list();
+        var target = before.rows().get(0).reach();
+        long audits = audit.count();
+        var moved = new Reach("PROV-OTHER", target.currency(), target.country(), target.region(), target.bics(), target.charges(),
+                target.zone(), target.cutoff(), target.offsetDays(), target.perPaymentUsd(), target.dailyUsd(), target.holidays(), true, target.annualHolidays());
+        assertThatThrownBy(() -> c3.save(new C3Service.Save(before.revision(), 0, target.bics().isEmpty() ? "ALL" : "LIST", moved)))
+                .hasMessageContaining("合作方");
+        assertThatThrownBy(() -> c3.save(new C3Service.Save(before.revision() - 1, 0, "ALL", row(target.provider(), "US", "ALL", List.of()))))
+                .hasMessageContaining("更新");
+        var copy = before.rows().get(1).reach();
+        assertThatThrownBy(() -> c3.save(new C3Service.Save(before.revision(), 0, copy.bics().isEmpty() ? "ALL" : "LIST", copy)))
+                .hasMessageContaining("重复");
+        assertThatThrownBy(() -> c3.save(new C3Service.Save(before.revision(), 0, "ALL",
+                new Reach(target.provider(), "USD", "CN", "US-CA", List.of(), target.charges(), target.zone(), target.cutoff(), 0,
+                        BigDecimal.ONE, BigDecimal.TEN, List.of(), true, List.of()))))
+                .hasMessageContaining("地区");
+        assertThat(c3.list().rows()).usingRecursiveFieldByFieldElementComparator().containsExactlyElementsOf(before.rows());
+        assertThat(routing.config().revision()).isEqualTo(before.revision());
+        assertThat(audit.count()).isEqualTo(audits);
+    }
+
+    private boolean c5ReadsEditedRow(Reach saved) {
+        var schedule = c5.list().rows().get(0).reach();
+        return schedule.equals(saved) && c5.simulate(new C5Service.Input(saved.provider(), saved.currency(), saved.country(), "CN-GD",
+                "ICBKCNBJ", "OUR", null, ZonedDateTime.parse("2026-01-01T10:00:00+08:00"))).calculation().currentBusinessDay() == false;
     }
 
     @Test
