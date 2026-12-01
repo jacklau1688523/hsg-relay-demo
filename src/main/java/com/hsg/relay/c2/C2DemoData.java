@@ -56,13 +56,7 @@ public class C2DemoData {
                 r.remark = "示例：CNY + 受益行 CN 时，合作方需具备 CNY_ONSHORE";
                 regs.save(r);
             }
-            if (restrictions.count() == 0) {
-                restriction(restrictions, "PROV-W", "BENEFICIARY_COUNTRY", "KG,RU", from);
-                restriction(restrictions, "PROV-W", "DIRECTOR_UBO_NATIONALITY", "KG,RU", from);
-                restriction(restrictions, "PROV-W", "ORDERING_COUNTRY", "KG,RU", from);
-                restriction(restrictions, "PROV-W", "INTERMEDIARY_COUNTRY", "KG,RU", from);
-                restriction(restrictions, "PROV-W", "CURRENCY", "KGS", from);
-            }
+            // 合作方限制（ProviderRestriction）已下线：不再预置演示限制记录，C2 判定也不再执行限制记录
         };
     }
 
@@ -71,12 +65,4 @@ public class C2DemoData {
         if (field == null) repo.save(new FieldDefinition(code, label, "ENUM", "EQ,NE,IN", "C2", options));
     }
 
-    private static void restriction(ProviderRestrictionRepository repo, String provider, String type, String values, LocalDateTime from) {
-        ProviderRestriction r = new ProviderRestriction();
-        r.providerCode = provider;
-        r.restrictionType = type;
-        r.blockedValues = values;
-        r.effectiveFrom = from;
-        repo.save(r);
-    }
 }

@@ -17,6 +17,8 @@ class C2ServiceTest {
     @Autowired
     C2Service c2;
     @Autowired
+    RegulatoryRuleRepository regulatoryRules;
+    @Autowired
     C2ExpressionCompiler compiler;
     @Autowired
     ObjectMapper mapper;
@@ -37,95 +39,71 @@ class C2ServiceTest {
         assertTrue(passed.passed());
     }
 
+    /** 合作方限制已下线：即使库里有限制记录（历史数据或新建），C2 也不再执行，不产生 RESTRICTED_* 命中。 */
     @Test
-    void wiseCountryAndNationalityRestrictionReturnOrderedReasons() {
+    @Transactional
+    void providerRestrictionsAreNoLongerExecuted() {
+        c2.saveRestriction(new C2Service.RestrictionInput(null, "PROV-W", "BENEFICIARY_COUNTRY", "KG,RU", true, null,
+                LocalDateTime.of(2025, 10, 1, 0, 0), null, null));
+        c2.saveRestriction(new C2Service.RestrictionInput(null, "PROV-W", "DIRECTOR_UBO_NATIONALITY", "RU", true, null,
+                LocalDateTime.of(2025, 10, 1, 0, 0), null, null));
         C2Service.Result result = c2.simulate(request("PROV-W", "USD", "KG", List.of("RU")));
-        assertFalse(result.passed());
-        assertEquals("RESTRICTED_COUNTRY", result.reasonCode());
-        assertTrue(result.hits().stream().anyMatch(h -> "RESTRICTED_NATIONALITY".equals(h.reasonCode())));
+        assertTrue(result.passed());
+        assertEquals("PASS", result.reasonCode());
+        assertTrue(result.hits().stream().noneMatch(h -> h.ruleId().startsWith("C2-RESTRICTION-")));
+        // 校验过程里没有任何限制规则组，也没有以限制类型命名的叶子
+        assertTrue(result.groups().stream().noneMatch(g -> g.code().endsWith("_COUNTRY") || g.code().equals("PURPOSE")));
+        assertTrue(result.groups().stream().flatMap(g -> g.leaves().stream()).map(C2Service.LeafCheck::field)
+                .noneMatch(f -> f.equals("beneficiaryBankCountry") || f.equals("uboNationalities")));
     }
 
-    /** 只传合并的 directorUboNationalities（全流程 Check、原有调用方）：两个国籍叶子按同一份名单判断，结果与拆分前一致。 */
-    @Test
-    void mergedNationalitiesStillApplyToBothNationalityLeaves() {
-        C2Service.GroupCheck group = c2.simulate(request("PROV-W", "USD", "KG", List.of("RU"))).groups().get(1);
-        assertEquals("DIRECTOR_UBO_NATIONALITY", group.code());
-        assertFalse(group.passed());
-        assertEquals(List.of("directorNationalities", "uboNationalities"), group.leaves().stream().map(C2Service.LeafCheck::field).toList());
-        assertTrue(group.leaves().stream().allMatch(C2Service.LeafCheck::hit));
-    }
-
+    /** 校验过程按配置生成：只有「监管路由要求」一组（每条生效监管规则一个叶子）和配置了才有的「全局附加条件」。 */
     @Test
     void checksFollowTheConfiguredGroupsInOrder() {
         C2Service.Result result = c2.simulate(request("PROV-T1", "CNY", "CN", List.of()));
         assertTrue(result.passed());
-        assertEquals(List.of("BENEFICIARY_COUNTRY", "DIRECTOR_UBO_NATIONALITY", "BENEFICIARY_REGION", "ORDERING_COUNTRY",
-                "INTERMEDIARY_COUNTRY", "CURRENCY", "PURPOSE", "REGULATORY"), codes(result));
-        assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8), result.groups().stream().map(C2Service.GroupCheck::order).toList());
-        assertTrue(result.groups().stream().allMatch(C2Service.GroupCheck::passed));
+        assertEquals(List.of("REGULATORY"), codes(result));
+        assertEquals(List.of(1), result.groups().stream().map(C2Service.GroupCheck::order).toList());
+        assertEquals(List.of("rule:REG-001"), fields(result, 0));
+        assertEquals(List.of("REG_RULE_NOT_MET"), result.groups().stream().map(C2Service.GroupCheck::reasonCode).toList());
         assertTrue(result.groups().stream().flatMap(g -> g.leaves().stream()).noneMatch(C2Service.LeafCheck::hit));
-        // 每个规则组的叶子与规则编辑器里的条件结构一致
-        assertEquals(List.of("beneficiaryBankCountry", "beneficiaryAddressCountry"), fields(result, 0));
-        assertEquals(List.of("directorNationalities", "uboNationalities"), fields(result, 1));
-        assertEquals(List.of("beneficiaryRegion"), fields(result, 2));
-        assertEquals(List.of("clientCountry", "orderingCountry"), fields(result, 3));
-        assertEquals(List.of("intermediaryCountry"), fields(result, 4));
-        assertEquals(List.of("debitCurrency", "paymentCurrency"), fields(result, 5));
-        assertEquals(List.of("purpose"), fields(result, 6));
-        assertEquals(List.of("providerCapabilities"), fields(result, 7));
-        assertEquals(List.of("RESTRICTED_COUNTRY", "RESTRICTED_NATIONALITY", "RESTRICTED_REGION", "RESTRICTED_COUNTRY",
-                "RESTRICTED_COUNTRY", "RESTRICTED_CURRENCY", "RESTRICTED_PURPOSE", "REG_RULE_NOT_MET"),
-                result.groups().stream().map(C2Service.GroupCheck::reasonCode).toList());
     }
 
-    /** 董事、UBO 国籍分别判断：只有 UBO 国籍命中时，第 2 组不满足，董事国籍这个叶子仍为 false。 */
+    /** 没有配置任何监管规则时，监管路由要求组没有叶子、直接通过。 */
     @Test
-    void directorAndUboNationalitiesAreCheckedSeparately() throws Exception {
+    @Transactional
+    void noConfiguredRegulatoryRuleLeavesAnEmptyGroup() {
+        regulatoryRules.deleteAll();
+        C2Service.Result result = c2.simulate(request("PROV-T1", "CNY", "CN", List.of()));
+        assertTrue(result.passed());
+        assertEquals(List.of("REGULATORY"), codes(result));
+        assertTrue(result.groups().get(0).leaves().isEmpty());
+        assertTrue(result.groups().get(0).passed());
+    }
+
+    /** 合作方限制已下线：董事 / UBO 国籍即使与库里的限制记录一致也不再命中，国籍取值照旧不出现在响应里。 */
+    @Test
+    void directorAndUboNationalitiesAreNoLongerScreened() throws Exception {
         C2Service.Result result = c2.simulate(request("PROV-W", "KG", List.of("US"), List.of("RU")));
-        assertFalse(result.passed());
-        assertEquals("RESTRICTED_COUNTRY", result.reasonCode());
-        C2Service.GroupCheck country = result.groups().get(0), nationality = result.groups().get(1);
-        assertFalse(country.passed());
-        assertEquals(List.of(true, true), country.leaves().stream().map(C2Service.LeafCheck::hit).toList());
-        assertEquals("RESTRICTED_NATIONALITY", nationality.reasonCode());
-        assertFalse(nationality.leaves().get(0).hit());
-        assertTrue(nationality.leaves().get(1).hit());
-        // hits 不变：国籍命中仍是一条、字段名为合并字段
-        C2Service.RuleHit hit = result.hits().stream().filter(h -> "RESTRICTED_NATIONALITY".equals(h.reasonCode())).findFirst().orElseThrow();
-        assertEquals("directorUboNationalities", hit.field());
-        assertEquals(2, hit.order());
-        // 国籍取值不出现在响应里
+        assertTrue(result.passed());
+        assertTrue(result.hits().isEmpty());
+        assertTrue(result.groups().stream().allMatch(C2Service.GroupCheck::passed));
         String response = mapper.writeValueAsString(result);
         assertFalse(response.contains("\"RU\""));
         assertFalse(response.contains("\"US\""));
     }
 
-    /** 同一个规则组的两个叶子各命中一条不同的限制记录：两个叶子都为 true，hits 仍是每条限制记录一条、取组内首个命中字段。 */
-    @Test
-    @Transactional
-    void leavesInOneGroupReportTheirOwnHits() {
-        c2.saveRestriction(new C2Service.RestrictionInput(null, "PROV-W", "BENEFICIARY_COUNTRY", "US", true, null,
-                LocalDateTime.of(2025, 10, 1, 0, 0), null, null));
-        // 受益行国家 US 命中新建的限制记录，受益人地址国家 KG 命中预置的那条
-        C2Service.Result result = c2.simulate(new C2Service.Simulation("PROV-W", "USD", "USD", "US", "KG", null, "HK", "HK", null, null, List.of()));
-        C2Service.GroupCheck group = result.groups().get(0);
-        assertFalse(group.passed());
-        assertTrue(group.leaves().stream().allMatch(C2Service.LeafCheck::hit));
-        assertNotEquals(group.leaves().get(0).ruleIds(), group.leaves().get(1).ruleIds());
-        assertEquals(2, result.hits().stream().filter(h -> h.order() == 1).count());
-        assertEquals(Set.of("beneficiaryBankCountry", "beneficiaryAddressCountry"),
-                result.hits().stream().filter(h -> h.order() == 1).map(C2Service.RuleHit::field).collect(Collectors.toSet()));
-    }
-
     @Test
     void unmetRegulatoryRuleFailsTheLastGroup() {
-        C2Service.GroupCheck group = c2.simulate(request("PROV-HO", "CNY", "CN", List.of())).groups().get(7);
+        C2Service.GroupCheck group = c2.simulate(request("PROV-HO", "CNY", "CN", List.of())).groups().get(0);
         assertEquals("REGULATORY", group.code());
-        assertEquals(8, group.order());
+        assertEquals(1, group.order());
         assertFalse(group.passed());
         assertEquals("REG_RULE_NOT_MET", group.reasonCode());
-        assertEquals("providerCapabilities", group.leaves().get(0).field());
-        assertEquals(List.of("REG-001"), group.leaves().get(0).ruleIds());
+        // 每条监管规则一个叶子：field = rule: + 规则编号，ruleIds 为该规则缺少的能力标签
+        assertEquals("rule:REG-001", group.leaves().get(0).field());
+        assertTrue(group.leaves().get(0).hit());
+        assertEquals(List.of("CNY_ONSHORE"), group.leaves().get(0).ruleIds());
     }
 
     private static List<String> codes(C2Service.Result result) {

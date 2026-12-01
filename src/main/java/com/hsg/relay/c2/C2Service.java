@@ -440,36 +440,6 @@ public class C2Service {
         return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
     }
 
-    private static Set<String> blocked(ProviderRestriction r) {
-        return Arrays.stream(r.blockedValues.split(",")).map(C2Service::normalize).collect(Collectors.toSet());
-    }
-
-    private static boolean hit(Set<String> blocked, String value) {
-        return !normalize(value).isEmpty() && blocked.contains(normalize(value));
-    }
-
-    /** 叶子字段的取值：单值字段最多一个值；董事 / UBO 国籍可以多个，未单独提供时沿用合并的 directorUboNationalities。 */
-    private static List<String> leafValues(Simulation req, String field) {
-        return switch (field) {
-            case "directorNationalities" -> orMerged(req.directorNationalities(), req.directorUboNationalities());
-            case "uboNationalities" -> orMerged(req.uboNationalities(), req.directorUboNationalities());
-            case "beneficiaryBankCountry" -> single(req.beneficiaryBankCountry());
-            case "beneficiaryAddressCountry" -> single(req.beneficiaryAddressCountry());
-            case "beneficiaryRegion" -> single(req.beneficiaryRegion());
-            case "clientCountry" -> single(req.clientCountry());
-            case "orderingCountry" -> single(req.orderingCountry());
-            case "intermediaryCountry" -> single(req.intermediaryCountry());
-            case "debitCurrency" -> single(req.debitCurrency());
-            case "paymentCurrency" -> single(req.paymentCurrency());
-            case "purpose" -> single(req.purpose());
-            default -> throw new IllegalStateException("未知字段: " + field);
-        };
-    }
-
-    private static List<String> single(String value) {
-        return value == null ? List.of() : List.of(value);
-    }
-
     /** 国籍清单归一化（去首尾空白、转大写、去空项），与限制取值的归一化一致；没有上送时保持 null。 */
     static List<String> normalized(List<String> values) {
         return values == null ? null : values.stream().map(C2Service::normalize).filter(v -> !v.isEmpty()).distinct().toList();
@@ -484,35 +454,24 @@ public class C2Service {
         return values == null ? null : normalized(values);
     }
 
-    private static List<String> orMerged(List<String> own, List<String> merged) {
-        List<String> values = own != null ? own : merged;
-        return values == null ? List.of() : values;
-    }
-
     private static List<String> groupFields(String restrictionType) {
         return GROUPS.stream().filter(group -> group.getKey().equals(restrictionType)).map(Map.Entry::getValue).findFirst()
                 .orElseThrow(() -> new IllegalStateException("未知限制类型"));
     }
 
-    /** 该限制记录命中的叶子字段（按规则组内的顺序）：组内每个字段的取值逐个与这条记录的屏蔽值比对。 */
-    private static List<String> matchedFields(ProviderRestriction r, Simulation req) {
-        Set<String> blocked = blocked(r);
-        return groupFields(r.restrictionType).stream()
-                .filter(field -> leafValues(req, field).stream().anyMatch(value -> hit(blocked, value))).toList();
+    /**
+     * 校验过程按配置生成（不再有固定的限制规则组）：「监管路由要求」一组，每条当前生效的监管规则一个叶子
+     * （field = "rule:" + 规则编号，hit = 触发且缺少能力标签，ruleIds 为缺少的标签）；没有配置监管规则时该组没有叶子。
+     */
+    private static List<GroupCheck> groups(List<RegulatoryCheck> checks) {
+        List<LeafCheck> leaves = new ArrayList<>();
+        for (RegulatoryCheck c : checks)
+            leaves.add(new LeafCheck(RULE_LEAF_PREFIX + c.ruleId(), !c.missingTags().isEmpty(), c.missingTags()));
+        return List.of(new GroupCheck(1, "REGULATORY", leaves.stream().noneMatch(LeafCheck::hit), "REG_RULE_NOT_MET", List.copyOf(leaves)));
     }
 
-    /** 按规则编辑器的条件结构组装校验过程：七个限制规则组 + 监管路由要求；leafHits 为各叶子命中的限制记录，unmetRules 为触发后缺少能力标签的监管规则。 */
-    private static List<GroupCheck> groups(Map<String, List<String>> leafHits, List<String> unmetRules) {
-        List<GroupCheck> groups = new ArrayList<>();
-        for (var group : GROUPS) {
-            List<LeafCheck> leaves = group.getValue().stream().map(field -> leaf(field, leafHits.getOrDefault(field, List.of()))).toList();
-            groups.add(new GroupCheck(groups.size() + 1, group.getKey(), leaves.stream().noneMatch(LeafCheck::hit),
-                    REASONS.get(group.getKey()), leaves));
-        }
-        groups.add(new GroupCheck(groups.size() + 1, "REGULATORY", unmetRules.isEmpty(), "REG_RULE_NOT_MET",
-                List.of(leaf("providerCapabilities", unmetRules))));
-        return List.copyOf(groups);
-    }
+    /** 监管规则叶子在 GroupCheck.leaves 里的字段前缀，后面是规则编号。 */
+    public static final String RULE_LEAF_PREFIX = "rule:";
 
     private static LeafCheck leaf(String field, List<String> ruleIds) {
         return new LeafCheck(field, !ruleIds.isEmpty(), List.copyOf(ruleIds));
@@ -531,20 +490,9 @@ public class C2Service {
             return new Result(true, "SKIPPED", List.of(), List.of(), List.of(), List.of(), "C2 校验开关已关闭，跳过制裁及监管限制校验");
         List<String> capabilities = providerCapabilities(req.providerCode());
         List<RuleHit> hits = new ArrayList<>();
-        // 各叶子命中的限制记录，供校验过程按规则组展示；hits 只记录每条限制记录在组内的首个命中字段，口径不变
-        Map<String, List<String>> leafHits = new HashMap<>();
-        for (ProviderRestriction rule : restrictionRepo.findAll()) {
-            if (!req.providerCode().equals(rule.providerCode) || !active(rule.enabled, rule.effectiveFrom, rule.effectiveTo, now))
-                continue;
-            List<String> fields = matchedFields(rule, req);
-            if (fields.isEmpty()) continue;
-            String ruleId = "C2-RESTRICTION-" + rule.id;
-            for (String field : fields) leafHits.computeIfAbsent(field, x -> new ArrayList<>()).add(ruleId);
-            // 国籍命中的 field 仍为合并字段名。Never expose actual UBO nationality values in public response.
-            hits.add(new RuleHit(PRIORITIES.get(rule.restrictionType), ruleId, rule.restrictionType, REASONS.get(rule.restrictionType),
-                    "DIRECTOR_UBO_NATIONALITY".equals(rule.restrictionType) ? "directorUboNationalities" : fields.get(0),
-                    "命中合作方限制类型 " + rule.restrictionType));
-        }
+        // 合作方限制（ProviderRestriction）不再参与 C2 判定：该配置已下线，库里的历史限制记录（含演示种子）一律不执行、不产生命中。
+        // 七个限制规则组在校验过程里保留结构、叶子均为未命中；C2 的失败只来自监管路由要求与全局附加条件。
+        Map<String, List<String>> leafHits = Map.of();
         Map<String, Object> variables = new HashMap<>();
         // 附加触发条件字段的取值；九个固定交易要素以模拟请求为准，不接受 variables 覆盖
         if (req.variables() != null) variables.putAll(req.variables());
@@ -573,7 +521,7 @@ public class C2Service {
                 sent(req.directorNationalities(), req.directorUboNationalities()),
                 sent(req.uboNationalities(), req.directorUboNationalities()), transaction, null, now);
         List<RegulatoryCheck> checks = new ArrayList<>();
-        // 触发后缺少能力标签的监管规则：第 8 个规则组的叶子「监管能力要求不满足」为 true
+        // 触发后缺少能力标签的监管规则：校验过程里对应规则的叶子为命中
         List<String> unmetRules = new ArrayList<>();
         for (RegulatoryRule rule : regulatoryRepo.findAll()) {
             if (!active(rule.enabled, rule.effectiveFrom, rule.effectiveTo, now)) continue;
@@ -606,21 +554,7 @@ public class C2Service {
                         "providerCapabilities", "监管规则命中，缺少能力标签：" + String.join(",", missing)));
             }
         }
-        Map<String, String> screeningFields = Map.ofEntries(
-                Map.entry("beneficiaryBankCountryRestricted", "beneficiaryBankCountry"),
-                Map.entry("beneficiaryAddressCountryRestricted", "beneficiaryAddressCountry"),
-                Map.entry("beneficiaryRegionRestricted", "beneficiaryRegion"),
-                Map.entry("clientCountryRestricted", "clientCountry"),
-                Map.entry("orderingCountryRestricted", "orderingCountry"),
-                Map.entry("intermediaryCountryRestricted", "intermediaryCountry"),
-                Map.entry("debitCurrencyRestricted", "debitCurrency"),
-                Map.entry("paymentCurrencyRestricted", "paymentCurrency"),
-                Map.entry("purposeRestricted", "purpose"),
-                Map.entry("directorNationalityRestricted", "directorNationalities"),
-                Map.entry("uboNationalityRestricted", "uboNationalities"));
-        screeningFields.forEach((field, source) -> variables.put(field, !leafHits.getOrDefault(source, List.of()).isEmpty()));
-        variables.put("regulatoryRequirementFailed", !unmetRules.isEmpty());
-        variables.put("providerRestrictionEnabled", restrictionRepo.findAll().stream().anyMatch(r -> req.providerCode().equals(r.providerCode) && active(r.enabled, r.effectiveFrom, r.effectiveTo, now)));
+        // 不再提供 *Restricted / providerRestrictionEnabled 变量：附加触发条件若仍引用它们，按「字段没有取值」处理（该规则按未触发并在过程里注明）
         variables.put("providerHasSwift", capabilities.contains("SWIFT"));
         variables.put("providerHasLocalClearing", capabilities.contains("LOCAL_CLEARING"));
         variables.put("providerHasCnyOnshore", capabilities.contains("CNY_ONSHORE"));
@@ -637,7 +571,7 @@ public class C2Service {
                     "C2_CONDITION_NOT_MET", "globalCondition", outcome.note() == null ? "C2 全局附加条件未满足" : outcome.note()));
         }
         hits.sort(Comparator.comparingInt(RuleHit::order).thenComparing(RuleHit::ruleId));
-        List<GroupCheck> allGroups = new ArrayList<>(groups(leafHits, unmetRules));
+        List<GroupCheck> allGroups = new ArrayList<>(groups(checks));
         if (configured != null && configured.conditionJson != null)
             allGroups.add(new GroupCheck(9, "GLOBAL_CONDITION", globalPassed, "C2_CONDITION_NOT_MET",
                     List.of(new LeafCheck("globalCondition", !globalPassed, globalPassed ? List.of() : List.of("C2-GLOBAL-CONDITION")))));

@@ -18,35 +18,18 @@ const c2Api = async (path, opt = {}) => {
     return data;
 };
 const c2State = {providers: [], fields: []};
-const c2Restrictions = {rows: []};
-const c2RestrictionTypes = {
-    BENEFICIARY_COUNTRY: '受益行 / 地址国家', DIRECTOR_UBO_NATIONALITY: '董事 / UBO 国籍',
-    BENEFICIARY_REGION: '受益人地区', ORDERING_COUNTRY: '客户 / 发起方国家',
-    INTERMEDIARY_COUNTRY: '中间行国家', CURRENCY: '扣账 / 交易币种', PURPOSE: '交易用途'
-};
-// 规则编辑器为 C2 设计的条件结构：根条件组 8 项、全部满足（AND），每项是若干「字段命中屏蔽 = false」叶子的规则组，叶子之间也是 AND。
-// 页面顶部的「C2 校验顺序与配置来源」和模拟结果的「校验过程」共用这一份定义；code 对应接口返回的 groups[].code，叶子字段对应 leaves[].field。
+// C2 校验过程按配置生成，页面不再固定写死限制规则组：
+//   「监管路由要求」= 每条生效的监管路由规则一个叶子（/api/c2/regulatory-rules）；「全局附加条件」= 配置了才有（/api/c2/condition）。
+// 说明面板的「校验顺序与配置来源」与模拟结果的「校验过程」共用下面这份组定义，叶子来自配置或接口返回的 groups[].leaves。
 const c2Logic = {AND: '全部满足 AND', SINGLE: '单项判断'};
 const c2Groups = [
-    {code: 'BENEFICIARY_COUNTRY', title: '受益方国家未被限制', logic: 'AND', reason: 'RESTRICTED_COUNTRY',
-        leaves: [['beneficiaryBankCountry', '受益行国家命中屏蔽'], ['beneficiaryAddressCountry', '受益人地址国家命中屏蔽']]},
-    {code: 'DIRECTOR_UBO_NATIONALITY', title: '董事 / UBO 国籍未被限制', logic: 'AND', reason: 'RESTRICTED_NATIONALITY',
-        leaves: [['directorNationalities', '客户董事国籍命中屏蔽'], ['uboNationalities', '客户 UBO 国籍命中屏蔽']]},
-    {code: 'BENEFICIARY_REGION', title: '受益人地区未被限制', logic: 'SINGLE', reason: 'RESTRICTED_REGION',
-        leaves: [['beneficiaryRegion', '受益人地区命中屏蔽']]},
-    {code: 'ORDERING_COUNTRY', title: '付款 / 发起方国家未被限制', logic: 'AND', reason: 'RESTRICTED_COUNTRY',
-        leaves: [['clientCountry', '付款客户国家命中屏蔽'], ['orderingCountry', '发起方国家命中屏蔽']]},
-    {code: 'INTERMEDIARY_COUNTRY', title: '中间行国家未被限制', logic: 'SINGLE', reason: 'RESTRICTED_COUNTRY',
-        leaves: [['intermediaryCountry', '中间行国家命中屏蔽']]},
-    {code: 'CURRENCY', title: '交易币种未被限制', logic: 'AND', reason: 'RESTRICTED_CURRENCY',
-        leaves: [['debitCurrency', '扣账币种命中屏蔽'], ['paymentCurrency', '交易币种命中屏蔽']]},
-    {code: 'PURPOSE', title: '交易用途未被限制', logic: 'SINGLE', reason: 'RESTRICTED_PURPOSE',
-        leaves: [['purpose', '交易用途命中屏蔽']]},
-    {code: 'REGULATORY', title: '监管路由要求已满足', logic: 'SINGLE', reason: 'REG_RULE_NOT_MET',
-        leaves: [['providerCapabilities', '监管能力要求不满足']]}
+    {code: 'REGULATORY', title: '监管路由要求已满足', logic: 'SINGLE', reason: 'REG_RULE_NOT_MET', leaves: []}
 ];
-const c2GlobalGroup = {code:'GLOBAL_CONDITION', title:'全局附加条件已满足', logic:'SINGLE', reason:'C2_CONDITION_NOT_MET', leaves:[['globalCondition','字段库条件不满足']]};
+const c2GlobalGroup = {code:'GLOBAL_CONDITION', title:'全局附加条件已满足', logic:'SINGLE', reason:'C2_CONDITION_NOT_MET', leaves:[['globalCondition','全局附加条件不满足']]};
 const c2Group = code => c2Groups.find(g => g.code === code) || (code === 'GLOBAL_CONDITION' ? c2GlobalGroup : {title: code, logic: 'SINGLE', leaves: []});
+// 当前配置：生效中的监管规则（叶子标签用规则编号和名称）与是否配置了全局附加条件
+const c2Config = {rules: [], globalConfigured: false};
+const c2RuleLabel = id => { const r = c2Config.rules.find(x => x.ruleId === id); return `监管规则 ${id}${r && r.ruleName ? ' · ' + r.ruleName : ''} 能力要求不满足`; };
 
 /**
  * 规则组内的叶子条件。AND 连接同组的两个叶子：说明面板的卡片较窄，AND 放在上一行末尾以免折行（joinAfter）；校验过程放在下一个叶子之前。
@@ -57,27 +40,34 @@ function c2LeafRows(group, tail, joinAfter = false) {
     return group.leaves.map(([field, label], n) => `<div class="c2-leaf">${joinAfter ? '' : join(n)}<span>${c2Esc(label)}</span><span class="muted">等于</span><code>false</code>${tail ? tail(field) : ''}${joinAfter ? join(n + 1) : ''}</div>`).join('');
 }
 
-/** 「C2 校验顺序与配置来源」：按规则编辑器的条件结构逐组列出叶子条件、不满足时返回的原因码和配置来源。 */
+/** 「C2 校验顺序与配置来源」：按配置列出规则组（每条生效监管规则一个叶子）和全局附加条件，不满足时返回的原因码和配置来源。 */
 // 规则组默认收起（只显示根条件组和最终判定），点「展开规则组」再看各组明细
+function c2ConfiguredGroups() {
+    const groups = [{...c2Groups[0], leaves: c2Config.rules.filter(r => r.enabled).map(r => ['rule:' + r.ruleId, c2RuleLabel(r.ruleId)])}];
+    if (c2Config.globalConfigured) groups.push(c2GlobalGroup);
+    return groups;
+}
+
 function c2RenderStructure() {
-    c2$('c2Structure').innerHTML = `<div class="c2-root">根条件组（${c2Groups.length} 项）<span class="badge pending">全部满足 AND</span></div>
- <div class="c2-groups collapsed" id="c2StructureGroups">${c2Groups.map((g, i) => `<div class="c2-group">
+    const groups = c2ConfiguredGroups();
+    c2$('c2Structure').innerHTML = `<div class="c2-root">根条件组（${groups.length} 项）<span class="badge pending">全部满足 AND</span></div>
+ <div class="c2-groups collapsed" id="c2StructureGroups">${groups.map((g, i) => `<div class="c2-group">
  <div class="c2-group-head"><span class="c2-order">${i + 1}</span><b>${c2Esc(g.title)}</b></div>
  <div class="c2-logic">${c2Esc(c2Logic[g.logic])}</div>
- ${c2LeafRows(g, null, true)}
+ ${g.leaves.length ? c2LeafRows(g, null, true) : '<div class="c2-leaf"><span class="muted">尚未配置监管路由规则，本项没有判断条件</span></div>'}
  <div class="c2-group-foot"><span class="muted">不满足 →</span><code>${c2Esc(g.reason)}</code></div>
- <div class="c2-source">${g.code === 'GLOBAL_CONDITION' ? '<a href="#c2ConditionPanel">字段库条件 ↑</a>在本页维护' : g.code === 'REGULATORY'
-     ? '<a href="/c2-regulatory.html">监管路由规则 ↗</a>能力标签在合作方编辑页维护'
-     : `<a href="/providers.html">合作方管理 ↗</a>${c2Esc(c2RestrictionTypes[g.code])} · 在合作方详情维护`}</div>
+ <div class="c2-source">${g.code === 'GLOBAL_CONDITION' ? '<a href="#c2ConditionPanel">字段库条件 ↑</a>在本页维护'
+     : '<a href="/c2-regulatory.html">监管路由规则 ↗</a>能力标签在合作方编辑页维护'}</div>
 </div>`).join('')}</div>
- <div class="c2-final"><b>最终判定</b>　全部字段均为 false → C2 PASS；任意字段为 true → C2 FAIL，记录全部命中原因。</div>`;
-    // 「合作方限制 ↓」：滚到下方的限制查询，并按该规则组的限制类型筛选
-    c2$('c2Structure').querySelectorAll('a[data-c2-type]').forEach(a => a.onclick = event => {
-        event.preventDefault();
-        c2$('c2RestrictionType').value = a.dataset.c2Type;
-        c2RenderRestrictions();
-        c2$('c2RestrictionPanel').scrollIntoView({behavior: 'smooth', block: 'start'});
-    });
+ <div class="c2-final"><b>最终判定</b>　全部规则组满足 → C2 PASS；任一规则组不满足 → C2 FAIL，记录全部命中原因。</div>`;
+}
+
+/** 读取配置：生效中的监管路由规则、是否配置了全局附加条件。 */
+async function c2LoadConfig() {
+    const [rules, condition] = await Promise.all([c2Api('/regulatory-rules'), c2Api('/condition')]);
+    c2Config.rules = rules;
+    c2Config.globalConfigured = !!(condition && condition.conditionJson);
+    c2RenderStructure();
 }
 
 function c2ToggleStructure() {
@@ -85,25 +75,6 @@ function c2ToggleStructure() {
     c2$('c2StructureToggle').textContent = collapsed ? '展开规则组' : '收起规则组';
 }
 
-function c2RenderRestrictions() {
-    const provider=c2$('c2RestrictionProvider').value, type=c2$('c2RestrictionType').value, status=c2$('c2RestrictionStatus').value;
-    const rows=c2Restrictions.rows.filter(r=>(!provider||r.providerCode===provider)&&(!type||r.restrictionType===type)&&(!status||String(r.enabled)===status));
-    c2$('c2RestrictionRows').innerHTML=rows.map(r=>`<tr><td>#${c2Esc(r.id)}</td><td>${c2Esc(r.providerCode)}</td><td>${c2Esc(c2RestrictionTypes[r.restrictionType]||r.restrictionType)}</td><td>${c2Esc(r.blockedValues)}</td><td>${c2Esc((r.effectiveFrom||'').replace('T',' ').slice(0,16))}</td><td>${c2Esc((r.effectiveTo||'—').replace('T',' ').slice(0,16))}</td><td>v${c2Esc(r.versionNo)}</td><td><span class="badge ${r.enabled?'pass':'pending'}">${r.enabled?'启用':'停用'}</span></td><td>${c2Esc(r.remark||'—')}</td><td><a href="/provider-detail.html?code=${encodeURIComponent(r.providerCode)}&tab=restrictions">合作方详情 ↗</a></td></tr>`).join('')||'<tr><td colspan="10">暂无符合条件的合作方限制。</td></tr>';
-}
-async function c2LoadRestrictions() {
-    c2$('c2RestrictionError').textContent='';
-    try {
-        const [providers, rows]=await Promise.all([fetch('/api/providers').then(r=>r.json()),c2Api('/restrictions')]);
-        const selectedProvider=c2$('c2RestrictionProvider').value,selectedType=c2$('c2RestrictionType').value;
-        c2Restrictions.rows=rows;
-        c2$('c2RestrictionProvider').innerHTML='<option value="">全部合作方</option>'+providers.map(p=>`<option value="${c2Esc(p.code)}">${c2Esc(p.code)} · ${c2Esc(p.name)}</option>`).join('');
-        c2$('c2RestrictionType').innerHTML='<option value="">全部类型</option>'+Object.entries(c2RestrictionTypes).map(([key,label])=>`<option value="${c2Esc(key)}">${c2Esc(label)}</option>`).join('');
-        c2$('c2RestrictionProvider').value=selectedProvider;c2$('c2RestrictionType').value=selectedType;
-        c2RenderRestrictions();
-    } catch(e) { c2$('c2RestrictionError').textContent=e.message; }
-}
-for(const id of ['c2RestrictionProvider','c2RestrictionType','c2RestrictionStatus'])c2$(id).onchange=c2RenderRestrictions;
-c2$('c2RestrictionRefresh').onclick=c2LoadRestrictions;
 // 模拟面板有专门输入项的九个交易要素；字段库里其余已启用的 C2 字段由 c2RenderVariableInputs 自动生成取值控件
 const c2FixedFields = ['paymentCurrency', 'debitCurrency', 'beneficiaryBankCountry', 'beneficiaryAddressCountry', 'beneficiaryRegion', 'orderingCountry', 'clientCountry', 'intermediaryCountry', 'purpose'];
 
@@ -132,7 +103,7 @@ async function c2Simulate() {
         intermediaryCountry: 'c2SimIntermediaryCountry',
         purpose: 'c2SimPurpose'
     };
-    // 董事、UBO 国籍分别提交，校验过程才能给出「客户董事国籍命中屏蔽」「客户 UBO 国籍命中屏蔽」各自的结果；合并字段照旧提交
+    // 董事、UBO 国籍分别提交，供监管规则的附加触发条件使用；合并字段照旧提交
     const directors = c2$('c2SimDirectorNationalities').value.split(',').map(x => x.trim()).filter(Boolean);
     const ubos = c2$('c2SimUboNationalities').value.split(',').map(x => x.trim()).filter(Boolean);
     const req = {
@@ -177,25 +148,19 @@ async function c2Simulate() {
     }
 }
 
-// 校验过程里每个叶子旁注明的本次取值来自模拟表单；接口响应只返回是否命中，不含取值
-const c2LeafInputs = {
-    beneficiaryBankCountry: 'c2SimBeneficiaryBankCountry', beneficiaryAddressCountry: 'c2SimBeneficiaryAddressCountry',
-    beneficiaryRegion: 'c2SimBeneficiaryRegion', clientCountry: 'c2SimClientCountry', orderingCountry: 'c2SimOrderingCountry',
-    intermediaryCountry: 'c2SimIntermediaryCountry', debitCurrency: 'c2SimDebitCurrency', paymentCurrency: 'c2SimPaymentCurrency',
-    purpose: 'c2SimPurpose', directorNationalities: 'c2SimDirectorNationalities', uboNationalities: 'c2SimUboNationalities'
-};
-
 function c2LeafNote(leaf, res) {
-    if (leaf.field === 'globalCondition') return leaf.hit ? '附加条件未满足或配置失效' : '附加条件已满足或尚未配置';
-    if (leaf.field === 'providerCapabilities') {
-        const unmet = res.regulatoryChecks.filter(c => leaf.ruleIds.includes(c.ruleId));
-        return unmet.length ? unmet.map(c => `${c.ruleId} 缺少能力标签：${c2Esc(c.missingTags.join(', '))}`).join('；')
-            : '合作方能力标签：' + c2Esc(res.providerCapabilities.join(', ') || '无');
+    if (leaf.field === 'globalCondition') return leaf.hit ? '附加条件未满足或配置失效' : '附加条件已满足';
+    if (leaf.field.startsWith('rule:')) {
+        const id = leaf.field.slice(5), check = (res.regulatoryChecks || []).find(c => c.ruleId === id);
+        if (leaf.hit) return `触发且缺少能力标签：${c2Esc((leaf.ruleIds || []).join(', '))}（合作方能力标签：${c2Esc(res.providerCapabilities.join(', ') || '无')}）`;
+        return check && !check.triggered ? '本笔交易未触发该规则' : '已触发，合作方能力标签齐全';
     }
-    if (leaf.hit) return '命中限制记录：' + c2Esc(leaf.ruleIds.join('、'));
-    const value = c2$(c2LeafInputs[leaf.field]).value.trim();
-    return value ? '本次取值：' + c2Esc(value) : '本次未填写';
+    return '';
 }
+
+/** 校验过程里一个叶子条件的标签：监管规则叶子按配置取规则编号和名称。 */
+const c2LeafLabel = field => field.startsWith('rule:') ? c2RuleLabel(field.slice(5))
+    : field === 'globalCondition' ? '全局附加条件不满足' : field;
 
 /** 「校验过程」：接口按规则组返回判断结果（groups），逐组给出 PASS / FAIL，以及每个叶子本次的实际取值（期望均为 false）。 */
 function c2RenderChecks(res) {
@@ -203,7 +168,7 @@ function c2RenderChecks(res) {
     if (!groups.length) return '';
     const failed = groups.filter(g => !g.passed);
     const rows = groups.map(g => {
-        const meta = c2Group(g.code);
+        const meta = {...c2Group(g.code), leaves: (g.leaves || []).map(l => [l.field, c2LeafLabel(l.field)])};
         const actual = field => {
             const leaf = g.leaves.find(x => x.field === field) || {};
             return `<span class="c2-join">→</span><code class="actual ${leaf.hit ? 'hit' : ''}">实际 ${leaf.hit ? 'true' : 'false'}</code><span class="muted">${c2LeafNote(leaf, res)}</span>`;
@@ -215,8 +180,8 @@ function c2RenderChecks(res) {
     }).join('');
     const reasons = [...new Set(res.hits.map(h => h.reasonCode))].join('、');
     return `<h2 style="margin:15px 0 4px">校验过程</h2><div class="muted" style="margin-bottom:8px">根条件组（${groups.length} 项）· 全部满足 AND</div>${rows}
- <div class="c2-final" style="margin:10px 0 0"><b>最终判定</b>　${res.passed ? '全部字段均为 false → C2 PASS'
-        : `第 ${failed.map(g => g.order).join('、')} 项存在为 true 的字段 → C2 FAIL，记录全部命中原因：${c2Esc(reasons)}`}</div>`;
+ <div class="c2-final" style="margin:10px 0 0"><b>最终判定</b>　${res.passed ? '全部规则组满足 → C2 PASS'
+        : `第 ${failed.map(g => g.order).join('、')} 项不满足 → C2 FAIL，记录全部命中原因：${c2Esc(reasons)}`}</div>`;
 }
 
 function c2FillSelect(id, fieldCode, defaultValue, optional = false) {
@@ -284,4 +249,4 @@ async function c2Init() {
 c2RenderStructure();
 c2$('c2StructureToggle').onclick = c2ToggleStructure;
 c2Init();
-c2LoadRestrictions();
+c2LoadConfig().catch(e => { c2$('c2Structure').innerHTML = '<div class="err">读取 C2 配置失败：' + c2Esc(e.message) + '</div>'; });
