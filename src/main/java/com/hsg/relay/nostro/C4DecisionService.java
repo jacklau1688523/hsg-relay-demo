@@ -24,7 +24,7 @@ public class C4DecisionService {
     }
 
     public Decision check(Provider provider,String accountId,String debitCurrency,BigDecimal requiredAmount,
-                          List<NostroSnapshot> frozen,List<RoutingConfig.Balance> reservations,OffsetDateTime at) {
+                          NostroPositionService.DecisionView frozen,List<RoutingConfig.Balance> reservations,OffsetDateTime at) {
         if (!switches.enabled("C4")) return new Decision("SKIPPED",null,"C4 全局校验关闭",null,List.of());
         if (!provider.fundingCheckEnabled) return new Decision("SKIPPED",null,"合作方资金校验关闭",null,List.of());
         try {
@@ -34,6 +34,7 @@ public class C4DecisionService {
                     "candidate.nostroAccountId",position.accountId(),
                     "transaction.debitCurrency",debitCurrency,
                     "transaction.requiredNostroAmount",requiredAmount),at.toLocalDateTime());
+            context.supply("nostro.fundingEnabled",provider.fundingCheckEnabled);
             context.supply("nostro.position",position);
             BigDecimal available=(BigDecimal) fields.value("nostroAvailableBalance",context);
             BigDecimal required=(BigDecimal) fields.value("requiredNostroAmount",context);

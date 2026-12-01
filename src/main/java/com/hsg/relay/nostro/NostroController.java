@@ -8,14 +8,24 @@ import java.util.Map;
 @RequestMapping("/api/nostro")
 public class NostroController {
     private final NostroSyncService service;
-    public NostroController(NostroSyncService service) { this.service=service; }
+    private final NostroReservationService reservations;
+    public NostroController(NostroSyncService service,NostroReservationService reservations) {
+        this.service=service;this.reservations=reservations;
+    }
 
     @GetMapping("/snapshots")
     public java.util.List<NostroSnapshot> snapshots() { return service.snapshots(); }
+    public record Hold(String providerCode,String nostroAccountId,String currency,java.math.BigDecimal activeAmount) {}
+    @GetMapping("/holds")
+    public java.util.List<Hold> holds() {
+        return service.snapshots().stream().map(s -> new Hold(s.providerCode,s.nostroAccountId,s.currency,
+                reservations.pending(s.providerCode,s.nostroAccountId,s.currency))).toList();
+    }
 
     @GetMapping("/{providerCode}")
     public Map<String,Object> detail(@PathVariable String providerCode) {
-        return Map.of("config",service.config(providerCode),"snapshots",service.snapshots(providerCode),"logs",service.logs(providerCode));
+        return Map.of("config",service.config(providerCode),"snapshots",service.snapshots(providerCode),
+                "history",service.history(providerCode),"logs",service.logs(providerCode));
     }
     @PutMapping("/{providerCode}/config")
     public NostroSyncConfig config(@PathVariable String providerCode,@RequestBody NostroSyncService.ConfigUpdate update) {

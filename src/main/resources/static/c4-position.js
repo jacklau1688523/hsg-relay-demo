@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = value => value == null ? '—' : Number(value).toLocaleString('en-US',{maximumFractionDigits:2});
-const state = {snapshots:[], legacy:[], providers:[], revision:0, currencies:[]};
+const state = {snapshots:[], holds:[], legacy:[], providers:[], revision:0, currencies:[]};
 async function api(path,options={}) {
   const response=await fetch('/api'+path,{...options,headers:{'Content-Type':'application/json'}});
   const body=await response.json();
@@ -20,15 +20,17 @@ function renderRows() {
   $('balanceRowCount').textContent=`Nostro 头寸快照（${rows.length} 行）`;
   $('balanceRevision').textContent=`路由配置版本 ${state.revision}`;
   $('balanceRows').innerHTML=rows.map(s=>{
-    const reserve=state.legacy.find(b=>b.provider===s.providerCode&&b.currency===s.currency)?.reserved||0;
-    const available=String(s.balanceType)==='AVAILABLE'?Number(s.accountBalance):Number(s.accountBalance)-Number(reserve);
+    const reserve=Number(state.legacy.find(b=>b.provider===s.providerCode&&b.currency===s.currency)?.reserved||0);
+    const active=Number(state.holds.find(h=>h.providerCode===s.providerCode&&h.nostroAccountId===s.nostroAccountId&&h.currency===s.currency)?.activeAmount||0);
+    const ambiguous=reserve>0&&state.snapshots.filter(row=>row.providerCode===s.providerCode&&row.currency===s.currency).length>1;
+    const available=ambiguous?null:String(s.balanceType)==='AVAILABLE'?Number(s.accountBalance)-active:Number(s.accountBalance)-reserve-active;
     const age=s.balanceAsOf?Math.max(0,Math.floor((Date.now()-Date.parse(s.balanceAsOf))/1000)):null;
-    return `<tr><td><b>${esc(s.providerCode)}</b><br>${esc(s.nostroAccountId)}</td><td>${esc(s.currency)}</td><td>${esc(money(s.accountBalance))}<br><small>${esc(s.balanceType)}</small></td><td>${esc(money(reserve))}</td><td>${esc(money(available))}</td><td>${esc(s.balanceAsOf)}<br><small>数据年龄 ${age==null?'—':age+' 秒'}</small></td><td>${esc(s.syncStatus)}<br><small>${esc(s.sourceMode)} · ${esc(s.sourceReference)}</small></td><td>${esc(s.syncedAt)}</td><td><button type="button" class="btn secondary tiny" data-sync="${esc(s.providerCode)}">立即同步</button> <a href="/provider-detail.html?code=${encodeURIComponent(s.providerCode)}&tab=balances">配置 ↗</a></td></tr>`;
+    return `<tr><td><b>${esc(s.providerCode)}</b><br>${esc(s.nostroAccountId)}</td><td>${esc(s.currency)}</td><td>${esc(money(s.accountBalance))}<br><small>${esc(s.balanceType)}</small></td><td>${esc(money(reserve+active))}</td><td>${ambiguous?'账户占用待分配':esc(money(available))}</td><td>${esc(s.balanceAsOf)}<br><small>数据年龄 ${age==null?'—':age+' 秒'}</small></td><td>${esc(s.syncStatus)}<br><small>${esc(s.sourceMode)} · ${esc(s.sourceReference)}</small></td><td>${esc(s.syncedAt)}</td><td><button type="button" class="btn secondary tiny" data-sync="${esc(s.providerCode)}">立即同步</button> <a href="/provider-detail.html?code=${encodeURIComponent(s.providerCode)}&tab=balances">配置 ↗</a></td></tr>`;
   }).join('')||'<tr><td colspan="9">暂无头寸快照。</td></tr>';
 }
 async function refresh() {
-  const [listing,snapshots]=await Promise.all([api('/c4/balances'),api('/nostro/snapshots')]);
-  state.snapshots=snapshots;state.legacy=listing.rows.map(r=>r.balance);state.providers=listing.fundingSwitches;
+  const [listing,snapshots,holds]=await Promise.all([api('/c4/balances'),api('/nostro/snapshots'),api('/nostro/holds')]);
+  state.snapshots=snapshots;state.holds=holds;state.legacy=listing.rows.map(r=>r.balance);state.providers=listing.fundingSwitches;
   state.revision=listing.revision;state.currencies=[...listing.currencies].sort();
   options($('balanceFilterProvider'),[...new Set([...snapshots.map(s=>s.providerCode),...state.providers.map(p=>p.code)])].sort());
   options($('balanceFilterCurrency'),[...new Set(snapshots.map(s=>s.currency))].sort());

@@ -12,9 +12,11 @@ public class NostroReservationService {
     public NostroReservationService(NostroReservationRepository rows) { this.rows=rows; }
 
     public BigDecimal pending(String provider,String account,String currency) {
-        return rows.findByProviderCodeAndNostroAccountIdAndCurrencyAndStatusAndReflectedInBankBalanceFalse(provider,account,currency,"ACTIVE")
+        return rows.findByProviderCodeAndNostroAccountIdAndCurrencyAndStatusInAndReflectedInBankBalanceFalse(provider,account,currency,java.util.List.of("ACTIVE","BOOKED"))
                 .stream().map(r -> r.amount).reduce(BigDecimal.ZERO,BigDecimal::add);
     }
+
+    public java.util.List<NostroReservation> decisionReservations() { return java.util.List.copyOf(rows.findAll()); }
 
     @Transactional
     public NostroReservation reserve(String paymentId,String provider,String account,String currency,BigDecimal amount) {

@@ -16,6 +16,7 @@ import static com.hsg.relay.routing.RoutingConfig.Balance;
 import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest(properties="hsg.nostro.allow-demo-source=true")
+@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 @Transactional
 class C4ServiceTest {
     @Autowired
@@ -30,6 +31,22 @@ class C4ServiceTest {
     RuleAuditRepository audit;
     @Autowired
     com.hsg.relay.nostro.NostroSyncService nostroSync;
+    @Autowired
+    org.springframework.test.web.servlet.MockMvc mvc;
+
+    @Test
+    void c4ApiReturnsDynamicPositionAndDoesNotReserve() throws Exception {
+        var before = c4.balances().rows().size();
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/c4/simulate")
+                .contentType("application/json")
+                .content("{\"providerCode\":\"PROV-T1\",\"debitCurrency\":\"USD\",\"paymentCurrency\":\"USD\",\"amount\":10000}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.decision.status").value("PASS"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.decision.position.currency").value("USD"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(response).contains("nostroAvailableBalance", "requiredNostroAmount");
+        assertThat(c4.balances().rows()).hasSize(before);
+    }
 
     @Test
     void listingShowsBalancesRatesAndFundingSwitches() {

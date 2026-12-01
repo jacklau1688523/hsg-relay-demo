@@ -28,13 +28,21 @@ public class NostroPositionService {
 
     /** Read once at the start of a decision; all candidates use the same immutable database view. */
     public List<NostroSnapshot> decisionSnapshots() { return List.copyOf(snapshots.findAll()); }
+    public record DecisionView(List<NostroSnapshot> snapshots,List<NostroReservation> reservations) {}
+    public DecisionView decisionView() { return new DecisionView(decisionSnapshots(),reservations.decisionReservations()); }
 
     public Position position(Provider provider,String explicitAccountId,String debitCurrency,BigDecimal requiredAmount,
                              List<NostroSnapshot> frozen, List<RoutingConfig.Balance> reservations,OffsetDateTime decisionTime) {
+        return position(provider,explicitAccountId,debitCurrency,requiredAmount,
+                new DecisionView(frozen,this.reservations.decisionReservations()),reservations,decisionTime);
+    }
+
+    public Position position(Provider provider,String explicitAccountId,String debitCurrency,BigDecimal requiredAmount,
+                             DecisionView view, List<RoutingConfig.Balance> reservations,OffsetDateTime decisionTime) {
         if (provider==null) throw new PositionException("C4_PROVIDER_MISSING","合作方不存在");
         if (debitCurrency==null || !debitCurrency.matches("[A-Z]{3}")) throw new PositionException("C4_CURRENCY_MISSING","实际扣账币种缺失");
         if (requiredAmount==null || requiredAmount.signum()<=0) throw new PositionException("C4_REQUIRED_AMOUNT_MISSING","实际所需头寸金额缺失或无效");
-        List<NostroSnapshot> eligible=frozen.stream().filter(s -> provider.code.equals(s.providerCode) && debitCurrency.equals(s.currency)).toList();
+        List<NostroSnapshot> eligible=view.snapshots().stream().filter(s -> provider.code.equals(s.providerCode) && debitCurrency.equals(s.currency)).toList();
         if (eligible.isEmpty()) throw new PositionException("C4_SNAPSHOT_MISSING","该合作方与扣账币种没有头寸快照");
         String account=explicitAccountId;
         if (account==null || account.isBlank()) {
@@ -58,7 +66,11 @@ public class NostroPositionService {
                 .map(RoutingConfig.Balance::reserved).reduce(BigDecimal.ZERO,BigDecimal::add);
         if (legacyReserved.signum()<0) throw new PositionException("C4_RESERVATION_INVALID","未记账占用无效");
         if (eligible.size()>1 && legacyReserved.signum()>0) throw new PositionException("C4_RESERVATION_AMBIGUOUS","多个账户时旧占用数据无法分配到账户");
-        BigDecimal active=this.reservations.pending(provider.code,account,debitCurrency);
+        String selectedAccount=account;
+        BigDecimal active=view.reservations().stream().filter(r -> provider.code.equals(r.providerCode)
+                && selectedAccount.equals(r.nostroAccountId) && debitCurrency.equals(r.currency)
+                && Set.of("ACTIVE","BOOKED").contains(r.status) && !r.reflectedInBankBalance)
+                .map(r -> r.amount).reduce(BigDecimal.ZERO,BigDecimal::add);
         BigDecimal reserved=legacyReserved.add(active);
         // AVAILABLE already reflects bank-side holds; only local ACTIVE holds not reflected at the bank are subtracted.
         BigDecimal available="AVAILABLE".equals(snapshot.balanceType)

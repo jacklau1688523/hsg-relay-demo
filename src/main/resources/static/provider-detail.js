@@ -247,9 +247,21 @@ function renderBalances(data) {
           <div class="field"><label>同步周期（秒）</label><input name="syncIntervalSeconds" type="number" min="10" value="${esc(data.nostro.config.syncIntervalSeconds)}"></div>
           <div class="field"><label>最大余额年龄（秒）</label><input name="maxSnapshotAgeSeconds" type="number" min="1" value="${esc(data.nostro.config.maxSnapshotAgeSeconds)}"></div>
           <div class="field"><label>超时（秒）</label><input name="timeoutSeconds" type="number" min="1" max="120" value="${esc(data.nostro.config.timeoutSeconds)}"></div>
-          <div class="actions"><button class="btn" type="submit">保存配置</button><button class="btn secondary" type="button" data-nostro-sync>立即同步</button></div>
+          <div class="actions"><button class="btn" type="submit">保存配置</button>${data.nostro.config.syncMode==='MANUAL'?'':'<button class="btn secondary" type="button" data-nostro-sync>立即同步</button>'}</div>
         </form><div class="muted">最近同步：${esc(data.nostro.config.lastSyncAt||'从未')} · ${esc(data.nostro.config.lastSyncStatus||'NEVER')} · ${esc(data.nostro.config.lastSyncError||'无错误')}。DEMO_ROUTING_CONFIG 仅供演示，正式环境须接入真实适配器。</div>
-        <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>账户</th><th>币种</th><th>余额</th><th>口径</th><th>银行余额时间</th><th>本地同步时间</th><th>来源 / 状态</th></tr></thead><tbody>${data.nostro.snapshots.map(s=>`<tr><td>${esc(s.nostroAccountId)}</td><td>${esc(s.currency)}</td><td>${esc(balanceMoney(s.accountBalance))}</td><td>${esc(s.balanceType)}</td><td>${esc(s.balanceAsOf)}</td><td>${esc(s.syncedAt)}</td><td>${esc(s.sourceMode)} / ${esc(s.syncStatus)}</td></tr>`).join('')||'<tr><td colspan="7">暂无快照</td></tr>'}</tbody></table></div></div>`
+        <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>账户</th><th>币种</th><th>余额</th><th>口径</th><th>银行余额时间</th><th>本地同步时间</th><th>来源 / 状态</th></tr></thead><tbody>${data.nostro.snapshots.map(s=>`<tr><td>${esc(s.nostroAccountId)}</td><td>${esc(s.currency)}</td><td>${esc(balanceMoney(s.accountBalance))}</td><td>${esc(s.balanceType)}</td><td>${esc(s.balanceAsOf)}</td><td>${esc(s.syncedAt)}</td><td>${esc(s.sourceMode)} / ${esc(s.syncStatus)}</td></tr>`).join('')||'<tr><td colspan="7">暂无快照</td></tr>'}</tbody></table></div>
+        <details style="margin-top:12px"><summary>查看最近余额历史与同步记录</summary>
+          <h3>余额历史</h3><div class="tablewrap"><table><thead><tr><th>账户</th><th>币种</th><th>余额</th><th>口径</th><th>银行余额时间</th><th>来源</th></tr></thead><tbody>${(data.nostro.history||[]).map(s=>`<tr><td>${esc(s.nostroAccountId)}</td><td>${esc(s.currency)}</td><td>${esc(balanceMoney(s.accountBalance))}</td><td>${esc(s.balanceType)}</td><td>${esc(s.balanceAsOf)}</td><td>${esc(s.sourceMode)} / ${esc(s.sourceReference||'—')}</td></tr>`).join('')||'<tr><td colspan="6">暂无历史</td></tr>'}</tbody></table></div>
+          <h3>同步记录</h3><div class="tablewrap"><table><thead><tr><th>开始时间</th><th>结束时间</th><th>状态</th><th>更新行数</th><th>错误</th></tr></thead><tbody>${(data.nostro.logs||[]).map(log=>`<tr><td>${esc(log.startedAt)}</td><td>${esc(log.completedAt)}</td><td>${esc(log.status)}</td><td>${esc(log.rowCount)}</td><td>${esc(log.error||'—')}</td></tr>`).join('')||'<tr><td colspan="5">暂无同步记录</td></tr>'}</tbody></table></div>
+        </details>
+        <form id="nostroManualForm" class="panel" style="margin-top:16px"><h3>人工录入银行余额快照</h3><div class="layout3">
+          <div class="field"><label>账户标识 *</label><input name="nostroAccountId" required placeholder="银行账户标识"></div>
+          <div class="field"><label>币种 *</label><input name="currency" maxlength="3" required placeholder="USD"></div>
+          <div class="field"><label>余额口径 *</label><select name="balanceType"><option value="BOOKED">BOOKED 账面余额</option><option value="AVAILABLE">AVAILABLE 可用余额</option></select></div>
+          <div class="field"><label>余额 *</label><input name="accountBalance" type="number" min="0" step="0.000001" required></div>
+          <div class="field"><label>银行余额业务时间 *</label><input name="balanceAsOf" type="datetime-local" required></div>
+          <div class="field"><label>来源参考号 *</label><input name="sourceReference" required></div>
+        </div><button class="btn secondary" type="submit">保存人工快照</button></form></div>`
       + `<div id="balancePageGood" class="good" role="status">${esc(balanceGood)}</div><div id="balancePageError" class="err" role="alert"></div><div id="balanceFormPanel"></div>`;
     prepareTabEditor('balancesView', 'balanceFormPanel', '往来账余额与占用');
 }
@@ -726,6 +738,11 @@ $('balancesView').addEventListener('click', async e => {
     catch(error){$('balancePageError').textContent=error.message;remove.disabled=false;}
 });
 $('balancesView').addEventListener('submit', async e => {
+    if (e.target.id==='nostroManualForm') {
+        e.preventDefault();const v=Object.fromEntries(new FormData(e.target).entries());
+        try {await api(`/nostro/${encodeURIComponent(code)}/manual`,{method:'POST',body:JSON.stringify({providerCode:code,nostroAccountId:v.nostroAccountId,currency:v.currency.toUpperCase(),balanceType:v.balanceType,accountBalance:v.accountBalance,balanceAsOf:new Date(v.balanceAsOf).toISOString(),sourceReference:v.sourceReference})});balanceGood='人工快照已保存';await activate('balances',true);}
+        catch(error){$('balancePageError').textContent=error.message;}return;
+    }
     if (e.target.id==='nostroSyncConfigForm') {
         e.preventDefault();const form=e.target,v=Object.fromEntries(new FormData(form).entries());
         try {await api(`/nostro/${encodeURIComponent(code)}/config`,{method:'PUT',body:JSON.stringify({syncEnabled:v.syncEnabled==='true',syncMode:v.syncMode,adapterCode:v.adapterCode||null,syncIntervalSeconds:Number(v.syncIntervalSeconds),maxSnapshotAgeSeconds:Number(v.maxSnapshotAgeSeconds),timeoutSeconds:Number(v.timeoutSeconds)})});balanceGood='头寸同步配置已保存';await activate('balances',true);}

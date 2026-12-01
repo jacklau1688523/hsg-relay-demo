@@ -81,7 +81,7 @@ public class C4Service {
         try {
             var cv=routing.config();
             var decision=decisions.check(provider,in.nostroAccountId(),in.debitCurrency(),required,
-                    positions.decisionSnapshots(),cv.config().balances(),in.at()==null?java.time.OffsetDateTime.now():in.at());
+                    positions.decisionView(),cv.config().balances(),in.at()==null?java.time.OffsetDateTime.now():in.at());
             return new PositionSimulation(cv.revision(),provider.code,decision,"只读模拟，不预占资金；余额来源与银行业务时间见计算明细");
         } finally { provider.fundingCheckEnabled=saved; }
     }

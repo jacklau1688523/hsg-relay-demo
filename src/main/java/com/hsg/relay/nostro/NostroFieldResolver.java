@@ -9,11 +9,15 @@ public class NostroFieldResolver implements FieldValueResolver {
     public static final String CODE="nostroPositionResolver";
     public String resolverCode() { return CODE; }
     public Object resolve(String fieldCode,RuleExecutionContext context) {
+        if ("providerLiquidityEnabled".equals(fieldCode)) {
+            Object enabled=context.data("nostro.fundingEnabled");
+            if (!(enabled instanceof Boolean)) throw new IllegalStateException("C4 CONTEXT 缺少合作方资金开关");
+            return enabled;
+        }
         Object supplied=context.data("nostro.position");
         if (!(supplied instanceof NostroPositionService.Position p)) throw new IllegalStateException("C4 CONTEXT 缺少已冻结的 Nostro 头寸快照");
         if (!p.providerCode().equals(context.value("candidate.providerCode"))) throw new IllegalStateException("C4 头寸快照与候选合作方不一致");
         return switch (fieldCode) {
-            case "providerLiquidityEnabled" -> Boolean.TRUE;
             case "candidateNostroCurrency" -> p.currency();
             case "candidateNostroAccountId" -> p.accountId();
             case "nostroAccountBalance" -> p.accountBalance();

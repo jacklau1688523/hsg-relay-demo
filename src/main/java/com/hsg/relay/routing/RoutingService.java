@@ -319,7 +319,7 @@ public class RoutingService {
         BigDecimal amountHkd = r.amount().multiply(rate(cfg, r.paymentCurrency()), MC), usd = amountHkd.divide(rate(cfg, "USD"), MC);
         boolean fx = !r.debitCurrency().equals(r.paymentCurrency());
         // Freeze the balance view once per decision; every candidate sees this same snapshot version.
-        var frozenNostro = nostroPositions.decisionSnapshots();
+        var frozenNostro = nostroPositions.decisionView();
         // C9：同一笔决策只读一次决策台账、只取一次生效版本；每个合作方的履约进度在同一时间点解析并缓存在本次决策内
         var c9Stats = c9Mtd.snapshot(now);
         var c9Rule = scoreRules.effectiveAt(C9ScoreService.RULE_CODE, now.toLocalDateTime());

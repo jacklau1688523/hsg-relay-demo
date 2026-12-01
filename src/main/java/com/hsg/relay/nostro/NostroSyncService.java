@@ -17,22 +17,26 @@ public class NostroSyncService {
     private final NostroSyncConfigRepository configs;
     private final NostroSnapshotRepository snapshots;
     private final NostroSyncLogRepository logs;
+    private final NostroSnapshotHistoryRepository history;
     private final ProviderRepository providers;
     private final RuleAuditRepository audit;
+    private final org.springframework.transaction.support.TransactionTemplate transactions;
     private final Map<String, NostroBalanceAdapter> adapters;
     private final ExecutorService executor = new ThreadPoolExecutor(0, 4, 30, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.AbortPolicy());
     private final boolean dispatchEnabled;
 
     public NostroSyncService(NostroSyncConfigRepository configs, NostroSnapshotRepository snapshots,
-                             NostroSyncLogRepository logs, ProviderRepository providers, RuleAuditRepository audit,
+                             NostroSyncLogRepository logs,NostroSnapshotHistoryRepository history, ProviderRepository providers, RuleAuditRepository audit,
                              List<NostroBalanceAdapter> adapters,
+                             org.springframework.transaction.PlatformTransactionManager transactionManager,
                              @Value("${hsg.nostro.dispatch-enabled:true}") boolean dispatchEnabled) {
-        this.configs=configs; this.snapshots=snapshots; this.logs=logs; this.providers=providers; this.audit=audit;
+        this.configs=configs; this.snapshots=snapshots; this.logs=logs; this.history=history; this.providers=providers; this.audit=audit;
         Map<String,NostroBalanceAdapter> index=new HashMap<>();
         for (NostroBalanceAdapter adapter:adapters)
             if (index.putIfAbsent(adapter.adapterCode(),adapter)!=null) throw new IllegalStateException("重复头寸适配器 " + adapter.adapterCode());
         this.adapters=Map.copyOf(index); this.dispatchEnabled=dispatchEnabled;
+        this.transactions=new org.springframework.transaction.support.TransactionTemplate(transactionManager);
     }
 
     public NostroSyncConfig config(String code) {
@@ -47,15 +51,16 @@ public class NostroSyncService {
     public NostroSyncConfig update(String code, ConfigUpdate input) {
         if (input==null) throw new IllegalArgumentException("同步配置必填");
         if (!Set.of("API","SFTP","MANUAL").contains(input.syncMode())) throw new IllegalArgumentException("同步方式无效");
+        String adapterCode="MANUAL".equals(input.syncMode())?null:input.adapterCode();
         if (input.syncIntervalSeconds()<10 || input.maxSnapshotAgeSeconds()<1 || input.timeoutSeconds()<1 || input.timeoutSeconds()>120)
             throw new IllegalArgumentException("同步周期、最大延迟或超时时间无效");
-        if (input.syncEnabled() && ("MANUAL".equals(input.syncMode()) || !adapters.containsKey(input.adapterCode())))
+        if (input.syncEnabled() && ("MANUAL".equals(input.syncMode()) || !adapters.containsKey(adapterCode)))
             throw new IllegalArgumentException("启用自动同步前必须选择已注册的 API/SFTP 适配器");
-        if ("DEMO_ROUTING_CONFIG".equals(input.adapterCode()) && !"API".equals(input.syncMode()))
+        if ("DEMO_ROUTING_CONFIG".equals(adapterCode) && !"API".equals(input.syncMode()))
             throw new IllegalArgumentException("演示适配器须选择 API 模式，并明确标注数据来源为 DEMO");
         NostroSyncConfig row=config(code);
         String before=row.syncEnabled+"/"+row.syncMode+"/"+row.adapterCode;
-        row.syncEnabled=input.syncEnabled(); row.syncMode=input.syncMode(); row.adapterCode=input.adapterCode();
+        row.syncEnabled=input.syncEnabled(); row.syncMode=input.syncMode(); row.adapterCode=adapterCode;
         row.syncIntervalSeconds=input.syncIntervalSeconds(); row.maxSnapshotAgeSeconds=input.maxSnapshotAgeSeconds(); row.timeoutSeconds=input.timeoutSeconds();
         configs.save(row);
         audit.save(new RuleAudit("NOSTRO_SYNC_CONFIG", code, "UPDATE", "operator", before,
@@ -125,8 +130,11 @@ public class NostroSyncService {
             throw new IllegalArgumentException("头寸适配器返回了不完整或异常的余额数据");
     }
 
-    @Transactional
     public boolean saveIfNewer(NostroBalanceAdapter.BalanceResult row,String sourceMode) {
+        return Boolean.TRUE.equals(transactions.execute(status -> saveSnapshot(row,sourceMode)));
+    }
+
+    private boolean saveSnapshot(NostroBalanceAdapter.BalanceResult row,String sourceMode) {
         validate(row,row == null ? null : row.providerCode());
         if (!providers.existsById(row.providerCode())) throw new IllegalArgumentException("合作方不存在");
         NostroSnapshot snapshot=snapshots.findByProviderCodeAndNostroAccountIdAndCurrency(row.providerCode(),row.nostroAccountId(),row.currency())
@@ -137,10 +145,12 @@ public class NostroSyncService {
         snapshot.syncStatus="DEMO_ROUTING_CONFIG".equals(row.sourceReference())?"DEMO":"SUCCESS";
         snapshot.sourceMode=sourceMode;
         snapshots.save(snapshot);
+        history.save(new NostroSnapshotHistory(snapshot));
         return true;
     }
 
     public List<NostroSyncLog> logs(String code) { return logs.findTop20ByProviderCodeOrderByIdDesc(code); }
+    public List<NostroSnapshotHistory> history(String code) { return history.findTop20ByProviderCodeOrderByIdDesc(code); }
     public List<NostroSnapshot> snapshots(String code) { return snapshots.findByProviderCodeOrderByCurrencyAsc(code); }
     public List<NostroSnapshot> snapshots() { return snapshots.findAll(); }
 
