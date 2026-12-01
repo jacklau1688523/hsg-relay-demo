@@ -13,8 +13,28 @@ const state = {view: null, tab: 'rules'};
 const TABS = {rules: 'tabRules', history: 'tabHistory', audit: 'tabAudit', sim: 'tabSim'};
 
 // ---------- 常量 ----------
-const MANDATORY = {amountUsd: 'LIMIT_PER_PAYMENT', providerProjectedDailyUsedUsd: 'LIMIT_DAILY'};
+// 原因码：本笔金额（新字段 transactionAmountUsd / 旧字段 amountUsd）→ 单笔限额；旧派生字段 → 每日限额；加法条件「当日累计 + 本笔金额」→ 每日限额
+const MANDATORY = {amountUsd: 'LIMIT_PER_PAYMENT', transactionAmountUsd: 'LIMIT_PER_PAYMENT', providerProjectedDailyUsedUsd: 'LIMIT_DAILY'};
 const C6_FIELDS = Object.keys(MANDATORY).concat(['providerTodayUsedUsd']);
+const TODAY = 'providerTodayUsedUsd', TXN_AMOUNT = 'transactionAmountUsd';
+// 加法条件的左操作数（受控结构：只能是 EXPRESSION / ADD / 两个 FIELD 操作数，页面不提交任何表达式文本）
+const isAdd = node => node?.leftOperand?.operation === 'ADD';
+const addLeaf = (fieldA, fieldB, value, code) => ({...leaf(fieldA, value, code),
+    leftOperand: {source: 'EXPRESSION', operation: 'ADD', operands: [{source: 'FIELD', fieldCode: fieldA}, {source: 'FIELD', fieldCode: fieldB}]}});
+function setAdd(node, on) {
+    if (!on) { delete node.leftOperand; return; }
+    const b = C6_FIELDS.find(x => x !== node.field && x !== 'providerProjectedDailyUsedUsd') || TXN_AMOUNT;
+    node.leftOperand = {source: 'EXPRESSION', operation: 'ADD', operands: [{source: 'FIELD', fieldCode: node.field}, {source: 'FIELD', fieldCode: b}]};
+    node.operator = 'LTE';
+}
+// 加法模式下的可选字段：仅数值类型（元数据中心 DECIMAL / INTEGER）
+const numericFields = fields => fields.filter(f => f.dataType === 'DECIMAL' || f.dataType === 'INTEGER');
+function c6SetMode(path, mode) { setAdd(c1Node(path), mode === 'ADD'); c1RenderTree(); }
+function c6SetOperand(path, index, code) {
+    const node = c1Node(path), operands = node.leftOperand.operands;
+    if (index === 0) { node.field = code; operands[0].fieldCode = code; } else operands[1].fieldCode = code;
+    c1RenderTree();
+}
 const CURRENCIES = ['USD', 'HKD', 'CNY', 'CNH', 'AUD', 'SGD', 'KRW', 'EUR', 'GBP', 'JPY'];
 const CHARGES = ['OUR', 'SHA', 'BEN'];
 const dt = v => !v ? '—' : String(v).replace('T', ' ').replace(/\.\d+$/, '');
@@ -27,7 +47,7 @@ const leaf = (field, value, code) => ({type: 'FIELD', field, operator: 'LTE', va
 const emptyScope = () => ({providers: [], currency: 'ALL', country: 'ALL', region: 'ALL', bics: [], charges: []});
 function newRoot() {
     return {type: 'GROUP', logic: 'AND', alias: '', ruleId: newRuleId(), enabled: true, scope: emptyScope(),
-        children: [leaf('amountUsd', '0', 'LIMIT_PER_PAYMENT'), leaf('providerProjectedDailyUsedUsd', '0', 'LIMIT_DAILY')]};
+        children: [leaf(TXN_AMOUNT, '0', 'LIMIT_PER_PAYMENT'), addLeaf(TODAY, TXN_AMOUNT, '0', 'LIMIT_DAILY')]};
 }
 function ensureRoot(root) {
     const s = root.scope || (root.scope = emptyScope());
@@ -44,7 +64,7 @@ function normalize(tree) {
     const copy = JSON.parse(JSON.stringify(tree));
     const walk = node => {
         if (Array.isArray(node.children)) node.children.forEach(walk);
-        else if (node.type !== 'FUNCTION' && !node.functionCode) node.failureCode = MANDATORY[node.field] || 'LIMIT_CONDITION';
+        else if (node.type !== 'FUNCTION' && !node.functionCode) node.failureCode = isAdd(node) ? 'LIMIT_DAILY' : (MANDATORY[node.field] || 'LIMIT_CONDITION');
     };
     copy.children.forEach(root => {
         ensureRoot(root);
@@ -68,7 +88,19 @@ window.C1_EDITOR_HOOKS = {
     ruleCode: 'C6', ruleName: 'C6 限额规则', rootLabel: '限额规则', maxRoots: 50,
     allowNewFunctions: false, skipFunctionCatalog: true, hideScopeGroup: true, alwaysRootGroups: true, sectionId: 'conditionView',
     fieldFilter: f => C6_FIELDS.includes(f.fieldCode),
-    defaultLeaf: () => leaf('providerTodayUsedUsd', '0', 'LIMIT_CONDITION'),
+    defaultLeaf: () => leaf(TXN_AMOUNT, '0', 'LIMIT_CONDITION'),
+    // 条件左侧：模式（普通字段 / 加法计算）+ 字段 A [+ 字段 B]；字段都来自元数据中心，加法只列数值字段
+    leafLeft: (node, path, fields) => {
+        const numeric = numericFields(fields);
+        if (isAdd(node) && !numeric.some(f => f.fieldCode === node.field)) { delete node.leftOperand; c1Notices.push(`字段 ${node.field} 不是数值字段，已退出加法计算模式，请核对`); }
+        const add = isAdd(node);
+        const sel = (label, list, value, action) => `<select class="c6-op" aria-label="${label}" title="${label}" onchange="${action}">${list.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === value ? 'selected' : ''}>${esc(c1FieldLabel(x))}</option>`).join('')}</select>`;
+        const mode = `<select class="c6-mode" aria-label="条件左侧模式" title="普通字段比较 / 两个元数据字段相加后比较" onchange="c6SetMode('${path}',this.value)"><option value="FIELD" ${add ? '' : 'selected'}>字段</option><option value="ADD" ${add ? 'selected' : ''}>加法计算</option></select>`;
+        if (!add) return mode + `<select aria-label="条件字段" onchange="c1Change('${path}','field',this.value)">${fields.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === node.field ? 'selected' : ''}>${esc(c1FieldLabel(x))}</option>`).join('')}</select>`;
+        const b = node.leftOperand.operands[1].fieldCode;
+        const bList = numeric.some(x => x.fieldCode === b) ? numeric : numeric.concat([{fieldCode: b, fieldName: b + '（已不可用）', dataType: 'DECIMAL'}]);
+        return mode + sel('字段 A', numeric, node.field, `c6SetOperand('${path}',0,this.value)`) + `<span class="c6-plus" title="字段 A + 字段 B（BigDecimal 相加后与限额比较）">+</span>` + sel('字段 B', bList.filter(x => x.fieldCode !== node.field), b, `c6SetOperand('${path}',1,this.value)`);
+    },
     compileUrl: '/c6/rules/compile', compileBody: tree => normalize(tree),
     compileText: out => c1ExpressionText(out) + (out.ok ? '' : `\n⚠ 发布前检查未通过：\n- ${(out.errors || []).join('\n- ')}`),
     load: async () => {
@@ -108,7 +140,9 @@ window.C1_EDITOR_HOOKS = {
           <div class="c6-sc"><label>扣费方式（不选 = 任意）</label>${CHARGES.map(c => `<label class="c6-charge"><input type="checkbox" ${s.charges.includes(c) ? 'checked' : ''} onchange="c6SetCharge(${index},'${c}',this.checked)"> ${c}</label>`).join('')}</div>
         </div></div>`;
     },
-    leafExtra: node => MANDATORY[node.field]
+    leafExtra: node => isAdd(node)
+        ? `<span class="c6-mandatory" title="每日限额：合作方当日累计 + 本笔金额 ≤ 限额（当日累计不含本笔，不会重复相加）">LIMIT_DAILY</span>`
+        : MANDATORY[node.field]
         ? `<span class="c6-mandatory" title="可选限额条件；仅当整棵条件树不匹配时返回原因码">${MANDATORY[node.field]}</span>`
         : `<span class="c6-extra" title="附加条件不通过时的原因码">LIMIT_CONDITION</span>`
 };
@@ -248,7 +282,10 @@ const badge = (ok, text) => `<span class="badge ${ok ? 'pass' : 'fail'}">${esc(t
 function renderSimulation(r, input) {
     const o = r.outcome, pass = r.status === 'PASS';
     const scope = o?.scope ? `${o.scope.providers.join(', ')} · ${scopeText(o.scope)}` : '—';
-    const conditions = (o?.conditions || []).map(c => `<tr><td class="mono">${esc(c.path)}</td><td class="mono">${esc(c.field)}</td><td>${esc(c.operator || '=')}</td><td>${money(c.value)}</td><td>${money(c.actual)}</td><td>${badge(c.passed, c.passed ? '成立' : '不成立')}</td><td class="mono">${esc(c.failureCode)}</td></tr>`).join('');
+    // 加法条件：字段列显示「A + B」，并单独列出两个字段的原始取值；普通条件操作数列为空
+    const operandText = c => (c.operands || []).length ? c.operands.map(x => `${esc(x.label || x.fieldCode)} = ${money(x.value)}`).join('<br>') : '—';
+    const fieldText = c => (c.operands || []).length ? `<span class="mono">${esc(c.operands[0].fieldCode)}</span> + <span class="mono">${esc(c.operands[1].fieldCode)}</span>` : `<span class="mono">${esc(c.field)}</span>`;
+    const conditions = (o?.conditions || []).map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${fieldText(c)}</td><td>${esc(c.operator || '=')}</td><td>${money(c.value)}</td><td>${operandText(c)}</td><td>${money(c.actual)}</td><td>${badge(c.passed, c.passed ? '成立' : '不成立')}</td><td class="mono">${esc(c.failureCode)}</td></tr>`).join('');
     const rows = [
         ['结果', badge(pass, r.status) + (pass ? ' 条件树匹配，候选保留进入后续校验与排序' : ' 该候选将被 C6 剔除')],
         ['原因码', r.reasons.map(x => `<span class="mono">${esc(x)}</span>`).join('、')],
@@ -263,7 +300,7 @@ function renderSimulation(r, input) {
     ];
     return `<div class="verdict ${pass ? '' : 'fail'}"><span>C6 结果</span><b>${esc(r.status)}</b><small>${esc(o?.note || r.note || '')}</small></div>
       <div class="panel" style="margin-bottom:12px"><dl class="kvlist">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>
-      <h2>逐条件结果</h2><div class="tablewrap"><table><thead><tr><th>路径</th><th>字段</th><th>比较</th><th>条件值</th><th>实际值</th><th>结果</th><th>原因码</th></tr></thead><tbody>${conditions || '<tr><td colspan="7">没有选中规则，未执行条件。</td></tr>'}</tbody></table></div>
+      <h2>逐条件结果</h2><div class="tablewrap"><table><thead><tr><th>路径</th><th>字段</th><th>比较</th><th>条件值</th><th>操作数原始值</th><th>实际值</th><th>结果</th><th>原因码</th></tr></thead><tbody>${conditions || '<tr><td colspan="8">没有选中规则，未执行条件。</td></tr>'}</tbody></table></div>
       <div class="notice"><b>统计来源：</b>${esc(r.todayUsedSource || '—')}<br><b>版本：</b>${r.version != null ? `v${r.version}` : '—'} · 生效 ${dt(r.effectiveFrom)}<br><b>说明：</b>${esc(r.note)}</div>`;
 }
 $('simForm').onsubmit = async e => {

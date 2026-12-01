@@ -21,7 +21,8 @@ import java.util.List;
 /**
  * C6 交易限额所需的元数据（幂等——已存在的一律不覆盖，只补缺失；每补一条写一行审计）与旧限额迁移。
  * <ol>
- *   <li>字段：本笔美元等价金额复用元数据中心已有的 amountUsd（只补「适用规则」里的 C6，不重复建同义字段）；
+ *   <li>字段：本笔美元等价金额登记为 transactionAmountUsd（CONTEXT 作用域，供「当日累计 + 本笔金额」加法条件使用）；
+ *       旧字段 amountUsd 仍保留给已有配置（只补「适用规则」里的 C6，不重复建同义字段）；
  *       新增 providerTodayUsedUsd / providerProjectedDailyUsedUsd（CANDIDATE 作用域、DECIMAL、DATA_RESOLVER，
  *       由 {@link C6LimitFieldResolver} 在执行时取数）。匹配范围用的币种 / 国家 / 地区是规则的适用范围属性，不进入条件树，所以不新增字段；</li>
  *   <li>迁移：把旧覆盖行上的限额转成 C6 规则草稿（只在从未发布且草稿未被人工修改时执行；只写草稿，发布由操作员在页面受控进行）。</li>
@@ -40,8 +41,14 @@ public class C6RuleMetadataSeed {
         return event -> {
             // 本笔美元等价金额：已有字段，只补适用规则
             ensureAllowed(fields, audit, json, C6LimitFieldResolver.FIELD_AMOUNT);
-            resolved(fields, audit, json, C6LimitFieldResolver.FIELD_TODAY_USED, "合作方当日累计金额 USD");
-            resolved(fields, audit, json, C6LimitFieldResolver.FIELD_PROJECTED, "合作方当日预计累计金额 USD");
+            resolved(fields, audit, json, C6LimitFieldResolver.FIELD_TODAY_USED, "合作方当日累计金额 USD", "CANDIDATE");
+            resolved(fields, audit, json, C6LimitFieldResolver.FIELD_PROJECTED, "合作方当日预计累计金额 USD（旧版派生字段）", "CANDIDATE");
+            resolved(fields, audit, json, C6LimitFieldResolver.FIELD_TXN_AMOUNT, "本笔交易美元等价金额", "CONTEXT");
+            try {
+                c6Rules.upgradeDraft();   // 旧版派生字段条件 → 「当日累计 + 本笔金额」加法条件（只改草稿，不碰已发布版本）
+            } catch (RuntimeException ex) {
+                log.error("C6 草稿升级失败", ex);
+            }
             try {
                 var report = c6Rules.migrate();
                 log.info("C6 限额迁移：{} {}", report.status(), report.detail());
@@ -53,13 +60,18 @@ public class C6RuleMetadataSeed {
     }
 
     /** 字段已存在：只补「适用规则」里的 C6；不存在则登记为数据解析字段（DECIMAL / CANDIDATE / 解析器 c6LimitFieldResolver）。 */
+    /** CANDIDATE 作用域字段的登记（已有调用方与测试沿用）。 */
     public static void resolved(FieldDefinitionRepository fields, RuleAuditRepository audit, ObjectMapper json, String code, String name) {
+        resolved(fields, audit, json, code, name, "CANDIDATE");
+    }
+
+    public static void resolved(FieldDefinitionRepository fields, RuleAuditRepository audit, ObjectMapper json, String code, String name, String scope) {
         if (fields.existsById(code)) {
             ensureAllowed(fields, audit, json, code);
             return;
         }
         FieldDefinition field = new FieldDefinition(code, name, "DECIMAL", DECIMAL_OPS, RULE, null);
-        field.executionScope = "CANDIDATE";
+        field.executionScope = scope;   // 只用引擎已有的 CANDIDATE / CONTEXT 两种作用域
         field.valueSource = "DATA_RESOLVER";
         field.resolverCode = C6LimitFieldResolver.RESOLVER_CODE;
         fields.save(field);

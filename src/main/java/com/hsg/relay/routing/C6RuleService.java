@@ -336,7 +336,7 @@ public class C6RuleService {
         return "C6-R-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
     }
 
-    private static final List<String> CONDITION_KEYS = List.of("type", "logic", "children", "field", "operator", "value", "functionCode", "arguments", "id");
+    private static final List<String> CONDITION_KEYS = List.of("type", "logic", "children", "field", "operator", "value", "functionCode", "arguments", "id", "leftOperand");
 
     /**
      * 结构校验。草稿（forPublish=false）只做基础检查：规则 ID / 名称、条件树存在且能编译、不含函数条件、字段与原因码有效——
@@ -352,7 +352,7 @@ public class C6RuleService {
             if (!ids.add(r.ruleId())) errors.add(who + "：规则 ID " + r.ruleId() + " 重复");
             if (r.name() == null || r.name().isBlank() || r.name().length() > MAX_NAME) errors.add(who + "：名称须为 1~" + MAX_NAME + " 个字符");
             errors.addAll(scopeErrors(who, r.scope()));
-            errors.addAll(conditionErrors(who, r.condition()));
+            errors.addAll(conditionErrors(who, r.condition(), forPublish));
         }
         if (forPublish) {
             for (int i = 0; i < set.rules().size(); i++)
@@ -397,7 +397,7 @@ public class C6RuleService {
     }
 
     /** 条件树结构：不含函数条件、叶子字段均为 C6 字段且能编译。 */
-    private List<String> conditionErrors(String who, JsonNode root) {
+    private List<String> conditionErrors(String who, JsonNode root, boolean forPublish) {
         List<String> errors = new ArrayList<>();
         if (root == null || !root.path("children").isArray()) { errors.add(who + "：缺少条件树"); return errors; }
         List<JsonNode> leaves = new ArrayList<>();
@@ -408,6 +408,7 @@ public class C6RuleService {
         for (JsonNode leaf : leaves) {
             String field = leaf.path("field").asText("");
             if (!C6_LIMIT_FIELDS.contains(field)) errors.add(who + "：字段 " + field + " 不能用于 C6 限额条件（可用：" + String.join(" / ", C6_LIMIT_FIELDS) + "）");
+            errors.addAll(addErrors(who, leaf, forPublish));
             String code = failureCode(leaf);
             if (!code.isEmpty() && !REASON_CODES.contains(code)) errors.add(who + "：失败原因码 " + code + " 无效");
             if (C6_LIMIT_FIELDS.contains(field)) {
@@ -434,6 +435,66 @@ public class C6RuleService {
         return errors;
     }
 
+    // ---------- 「加法计算」左操作数：元数据字段 A + 元数据字段 B ----------
+
+    /** 叶子是否为加法条件（左操作数 EXPRESSION / ADD）。 */
+    static boolean isAdd(JsonNode leaf) {
+        JsonNode left = leaf.get("leftOperand");
+        return left != null && "EXPRESSION".equals(left.path("source").asText()) && "ADD".equals(left.path("operation").asText()) && left.path("operands").isArray();
+    }
+
+    /** 加法条件的两个操作数字段（按顺序）；不是加法条件返回空表。 */
+    static List<String> addOperands(JsonNode leaf) {
+        if (!isAdd(leaf)) return List.of();
+        List<String> out = new ArrayList<>();
+        for (JsonNode o : leaf.get("leftOperand").path("operands")) if ("FIELD".equals(o.path("source").asText())) out.add(o.path("fieldCode").asText(""));
+        return out;
+    }
+
+    /** 每日限额强制条件：当日累计 + 本笔金额 ≤ 限额。 */
+    static boolean isDailyAdd(JsonNode leaf) {
+        List<String> operands = addOperands(leaf);
+        return operands.size() == 2 && operands.contains(C6LimitFieldResolver.FIELD_TODAY_USED)
+                && (operands.contains(C6LimitFieldResolver.FIELD_TXN_AMOUNT) || operands.contains(C6LimitFieldResolver.FIELD_AMOUNT));
+    }
+
+    /**
+     * 加法条件结构校验：恰好两个 FIELD 操作数、都是 C6 可用字段、第一个与条件字段一致；旧版派生字段 providerProjectedDailyUsedUsd
+     * 已经包含本笔金额，不允许再出现在加法里（会把本笔金额算两次；草稿可先保存，发布前检查拦住）。
+     */
+    private static List<String> addErrors(String who, JsonNode leaf, boolean forPublish) {
+        if (leaf.get("leftOperand") == null) return List.of();
+        List<String> errors = new ArrayList<>();
+        JsonNode left = leaf.get("leftOperand");
+        if (!isAdd(leaf) || left.path("operands").size() != 2) {
+            errors.add(who + "：左操作数只支持「字段 + 字段」加法（EXPRESSION / ADD，两个 FIELD 操作数）");
+            return errors;
+        }
+        List<String> operands = addOperands(leaf);
+        if (operands.size() != 2) errors.add(who + "：加法表达式的操作数只能是元数据字段");
+        for (String operand : operands) {
+            if (!C6_LIMIT_FIELDS.contains(operand)) errors.add(who + "：加法表达式的字段 " + operand + " 不能用于 C6 限额条件");
+            else if (forPublish && C6LimitFieldResolver.FIELD_PROJECTED.equals(operand))
+                errors.add(who + "：字段 providerProjectedDailyUsedUsd 已包含本笔金额，不能再参与相加（会重复计算本笔）；请改用「合作方当日累计金额 + 本笔交易金额」");
+        }
+        if (!operands.isEmpty() && !operands.get(0).equals(leaf.path("field").asText("")))
+            errors.add(who + "：加法表达式的第一个字段须与条件字段一致");
+        if (!"LTE".equals(leaf.path("operator").asText())) errors.add(who + "：加法条件须为「小于等于 ≤」");
+        return errors;
+    }
+
+    /** 加法条件叶子：field = 字段 A，leftOperand = {EXPRESSION, ADD, [FIELD A, FIELD B]}，operator / value / failureCode 与普通条件相同。 */
+    private ObjectNode addLeaf(String fieldA, String fieldB, BigDecimal limit, String failureCode) {
+        ObjectNode leaf = json.createObjectNode();
+        leaf.put("type", "FIELD").put("field", fieldA).put("operator", "LTE").put("value", limit.toPlainString()).put("failureCode", failureCode);
+        ObjectNode left = leaf.putObject("leftOperand");
+        left.put("source", "EXPRESSION").put("operation", "ADD");
+        com.fasterxml.jackson.databind.node.ArrayNode operands = left.putArray("operands");
+        operands.addObject().put("source", "FIELD").put("fieldCode", fieldA);
+        operands.addObject().put("source", "FIELD").put("fieldCode", fieldB);
+        return leaf;
+    }
+
     /** 叶子上的失败原因码（C6 扩展属性）；没有或为空节点时返回空串。 */
     private static String failureCode(JsonNode leaf) {
         JsonNode code = leaf.get("failureCode");
@@ -454,13 +515,18 @@ public class C6RuleService {
         }
     }
 
+    /**
+     * 两个强制限额条件（整棵树内按出现顺序找第一个，不限于 AND 锚定——放在 OR 组里的强制条件执行时照样生效，不能被 OR 绕过）：
+     * 单笔 = 普通字段条件「本笔金额 ≤ 限额」；每日 = 加法条件「当日累计 + 本笔金额 ≤ 限额」，或旧版的派生字段条件 providerProjectedDailyUsedUsd ≤ 限额（兼容）。
+     */
     private Mandatory mandatory(JsonNode root) {
-        List<JsonNode> anchored = new ArrayList<>();
-        if (root != null && root.path("children").isArray()) anchored(root, anchored);
+        List<JsonNode> leaves = new ArrayList<>();
+        if (root != null && root.path("children").isArray()) walk(root, n -> { if (!n.path("children").isArray()) leaves.add(n); });
         JsonNode amount = null, daily = null;
-        for (JsonNode leaf : anchored) {
-            if (amount == null && C6LimitFieldResolver.FIELD_AMOUNT.equals(leaf.path("field").asText())) amount = leaf;
-            if (daily == null && C6LimitFieldResolver.FIELD_PROJECTED.equals(leaf.path("field").asText())) daily = leaf;
+        for (JsonNode leaf : leaves) {
+            String field = leaf.path("field").asText("");
+            if (amount == null && !isAdd(leaf) && AMOUNT_FIELDS.contains(field)) amount = leaf;
+            if (daily == null && (isDailyAdd(leaf) || (!isAdd(leaf) && C6LimitFieldResolver.FIELD_PROJECTED.equals(field)))) daily = leaf;
         }
         return new Mandatory(amount, null, amount == null ? null : decimal(amount), daily, null, daily == null ? null : decimal(daily));
     }
@@ -509,7 +575,9 @@ public class C6RuleService {
 
     // ---------- 编译 ----------
 
-    private static final Set<String> C6_LIMIT_FIELDS = Set.of(C6LimitFieldResolver.FIELD_AMOUNT, C6LimitFieldResolver.FIELD_TODAY_USED, C6LimitFieldResolver.FIELD_PROJECTED);
+    private static final Set<String> C6_LIMIT_FIELDS = Set.of(C6LimitFieldResolver.FIELD_AMOUNT, C6LimitFieldResolver.FIELD_TODAY_USED, C6LimitFieldResolver.FIELD_PROJECTED, C6LimitFieldResolver.FIELD_TXN_AMOUNT);
+    /** 「本笔金额」字段：新配置用 transactionAmountUsd，旧配置用 amountUsd；两者语义相同，识别强制条件时一视同仁。 */
+    private static final Set<String> AMOUNT_FIELDS = Set.of(C6LimitFieldResolver.FIELD_AMOUNT, C6LimitFieldResolver.FIELD_TXN_AMOUNT);
     private static final Set<String> REASON_CODES = Set.of(REASON_PER_PAYMENT, REASON_DAILY, REASON_CONDITION);
 
     /** 去掉 C6 扩展属性（failureCode 等），数字常量转成十进制文本，交给 ExpressionService 编译。 */
@@ -584,7 +652,12 @@ public class C6RuleService {
     }
 
     /** 一个条件的求值结果。 */
-    public record ConditionResult(String path, String field, String operator, String value, Boolean passed, String failureCode, String actual) {
+    /** 加法条件的操作数实际取值（展示用）。 */
+    public record OperandValue(String fieldCode, String value, String label) {
+    }
+
+    /** 一个条件的求值结果。加法条件的 operands 为两个字段的原始值，actual 为相加结果；普通条件 operands 为空表。 */
+    public record ConditionResult(String path, String field, String operator, String value, Boolean passed, String failureCode, String actual, List<OperandValue> operands) {
     }
 
     /** 一次限额评估的完整结果。passed 只在 status = PASS 时为 true；其它状态一律阻断该候选。 */
@@ -644,6 +717,8 @@ public class C6RuleService {
         vars.put(C6LimitFieldResolver.FIELD_AMOUNT, txn.amountUsd());
         List<ConditionResult> conditions = new ArrayList<>();
         String cacheKey = "v" + version.version();
+        if (usage == null || usage.todayUsedUsd() == null)
+            throw new IllegalStateException("当日累计金额未加载，不能按 0 处理");
         collectLeaves(best.condition(), "0", (path, leaf) -> {
             Boolean passed;
             try {
@@ -652,23 +727,29 @@ public class C6RuleService {
                 throw new IllegalStateException("条件 " + path + "（" + leaf.path("field").asText("") + "）求值失败：" + ex.getMessage(), ex);
             }
             String code = failureCode(leaf);
-            conditions.add(new ConditionResult(path, leaf.path("field").asText(""), leaf.path("operator").asText(""), leaf.path("value").asText(""), passed, code.isEmpty() ? REASON_CONDITION : code, actual(leaf, context, txn, usage)));
+            conditions.add(new ConditionResult(path, leaf.path("field").asText(""), leaf.path("operator").asText(), leaf.path("value").asText(""), passed, code.isEmpty() ? REASON_CONDITION : code, actual(leaf, txn, usage), operands(leaf, txn, usage)));
         });
         boolean treePassed = expressions.evaluate(compileCached(best.condition(), cacheKey, best.ruleId() + ":tree"), vars, context, "C6 交易限额").matched();
-        // 原因码：AND 锚定的强制条件各自对应 LIMIT_PER_PAYMENT / LIMIT_DAILY（固定，不取页面填写值）；其它条件取节点上的 failureCode，缺省 LIMIT_CONDITION
+        // 原因码：强制条件各自对应 LIMIT_PER_PAYMENT / LIMIT_DAILY（固定，不取页面填写值）；其它条件取节点上的 failureCode，缺省 LIMIT_CONDITION
         String amountPath = pathOf(best.condition(), m.amountLeaf()), dailyPath = pathOf(best.condition(), m.dailyLeaf());
+        // 强制条件不能被 OR 绕过：只要强制条件本身不成立就判不通过，与它在条件树里所处的 AND / OR 位置无关
+        boolean amountFailed = false, dailyFailed = false;
+        for (ConditionResult c : conditions) {
+            if (Boolean.TRUE.equals(c.passed())) continue;
+            if (Objects.equals(amountPath, c.path())) amountFailed = true;
+            else if (Objects.equals(dailyPath, c.path())) dailyFailed = true;
+        }
+        boolean passedTree = treePassed && !amountFailed && !dailyFailed;
         List<String> reasons = new ArrayList<>();
-        if (!treePassed) for (ConditionResult c : conditions) {
+        if (!passedTree) for (ConditionResult c : conditions) {
             if (Boolean.TRUE.equals(c.passed())) continue;
             if (Objects.equals(amountPath, c.path())) reasons.add(REASON_PER_PAYMENT);
             else if (Objects.equals(dailyPath, c.path())) reasons.add(REASON_DAILY);
-            else reasons.add(c.failureCode());
+            else if (!treePassed) reasons.add(c.failureCode());
         }
-        if (!treePassed && reasons.isEmpty()) reasons.add(REASON_CONDITION);
+        if (!passedTree && reasons.isEmpty()) reasons.add(REASON_CONDITION);
         reasons = new ArrayList<>(new LinkedHashSet<>(reasons));
         reasons.sort(Comparator.comparing(r -> REASON_PER_PAYMENT.equals(r) ? 0 : REASON_DAILY.equals(r) ? 1 : 2));
-        if (usage == null || usage.todayUsedUsd() == null)
-            throw new IllegalStateException("当日累计金额未加载，不能按 0 处理");
         BigDecimal today = usage.todayUsedUsd(), projected = today.add(txn.amountUsd(), MathContext.DECIMAL128);
         String note = "规则 " + best.name() + "（" + best.ruleId() + "，v" + version.version() + "，精度 " + bestScore + "）；当日累计来源：" + usage.source();
         return new Outcome(reasons.isEmpty() ? STATUS_PASS : STATUS_FAIL, reasons.isEmpty(), List.copyOf(reasons), best.ruleId(), best.name(), best.scope(), version.version(),
@@ -682,13 +763,41 @@ public class C6RuleService {
         return found[0];
     }
 
-    /** 条件左侧的实际取值（展示用）：本笔金额来自输入，累计字段按解析器同一口径计算。 */
-    private String actual(JsonNode leaf, RuleExecutionContext context, Txn txn, CommercialMtdService.Snapshot.DailyUsage usage) {
+    /** 条件左侧的实际取值（展示用）：加法条件为两字段相加结果；本笔金额来自输入，累计字段按解析器同一口径计算。 */
+    private String actual(JsonNode leaf, Txn txn, CommercialMtdService.Snapshot.DailyUsage usage) {
+        if (isAdd(leaf)) {
+            List<String> operands = addOperands(leaf);
+            BigDecimal a = fieldValue(operands.get(0), txn, usage), b = fieldValue(operands.get(1), txn, usage);
+            return a == null || b == null ? null : a.add(b, MathContext.DECIMAL128).toPlainString();
+        }
         String field = leaf.path("field").asText("");
-        if (C6LimitFieldResolver.FIELD_AMOUNT.equals(field)) return txn.amountUsd().toPlainString();
+        if (AMOUNT_FIELDS.contains(field)) return txn.amountUsd().toPlainString();
         if (usage == null || usage.todayUsedUsd() == null) return null;
         return C6LimitFieldResolver.FIELD_TODAY_USED.equals(field) ? usage.todayUsedUsd().toPlainString()
                 : usage.todayUsedUsd().add(txn.amountUsd(), MathContext.DECIMAL128).toPlainString();
+    }
+
+    /** 单个字段的原始取值：与解析器同一口径（同一笔决策用同一份交易金额与累计快照；当日累计不含本笔，不会重复相加）。 */
+    private BigDecimal fieldValue(String field, Txn txn, CommercialMtdService.Snapshot.DailyUsage usage) {
+        if (AMOUNT_FIELDS.contains(field)) return txn.amountUsd();
+        if (C6LimitFieldResolver.FIELD_TODAY_USED.equals(field)) return usage == null ? null : usage.todayUsedUsd();
+        if (C6LimitFieldResolver.FIELD_PROJECTED.equals(field)) return usage == null || usage.todayUsedUsd() == null ? null : usage.todayUsedUsd().add(txn.amountUsd(), MathContext.DECIMAL128);
+        return null;
+    }
+
+    /** 加法条件的操作数原始值（展示用）；普通条件为空表。 */
+    private List<OperandValue> operands(JsonNode leaf, Txn txn, CommercialMtdService.Snapshot.DailyUsage usage) {
+        if (!isAdd(leaf)) return List.of();
+        List<OperandValue> out = new ArrayList<>();
+        for (String field : addOperands(leaf)) {
+            BigDecimal value = fieldValue(field, txn, usage);
+            out.add(new OperandValue(field, value == null ? null : value.toPlainString(), fieldLabel(field)));
+        }
+        return out;
+    }
+
+    private String fieldLabel(String field) {
+        try { return expressions.field(field) == null ? field : expressions.field(field).fieldName; } catch (RuntimeException ex) { return field; }
     }
 
     private interface LeafVisitor {
@@ -829,8 +938,8 @@ public class C6RuleService {
             ObjectNode condition = json.createObjectNode();
             condition.put("type", "GROUP").put("logic", "AND");
             ArrayNode children = condition.putArray("children");
-            children.add(limitLeaf(C6LimitFieldResolver.FIELD_AMOUNT, r.perPaymentUsd(), REASON_PER_PAYMENT));
-            children.add(limitLeaf(C6LimitFieldResolver.FIELD_PROJECTED, r.dailyUsd(), REASON_DAILY));
+            children.add(limitLeaf(C6LimitFieldResolver.FIELD_TXN_AMOUNT, r.perPaymentUsd(), REASON_PER_PAYMENT));
+            children.add(addLeaf(C6LimitFieldResolver.FIELD_TODAY_USED, C6LimitFieldResolver.FIELD_TXN_AMOUNT, r.dailyUsd(), REASON_DAILY));
             ObjectNode source = json.createObjectNode();
             source.put("type", REACH_SOURCE).put("reachIndex", i).put("fingerprint", fingerprint);
             source.set("snapshot", json.valueToTree(r));
@@ -865,6 +974,65 @@ public class C6RuleService {
         ObjectNode leaf = json.createObjectNode();
         leaf.put("type", "FIELD").put("field", field).put("operator", "LTE").put("value", limit.toPlainString()).put("failureCode", failureCode);
         return leaf;
+    }
+
+    /**
+     * 把草稿里的旧版写法升级为当前的受控形态（只改草稿、不改已发布版本，改动写审计并递增草稿版本号，页面上持有旧草稿版本的保存会被拒绝）：
+     * <ol>
+     *   <li>每日限额条件 providerProjectedDailyUsedUsd ≤ 限额 → 加法条件「合作方当日累计 + 本笔交易金额 ≤ 限额」（语义完全相同）；</li>
+     *   <li>条件组第一个条件误用了 providerTodayUsedUsd（当日累计）充当单笔限额、且组里没有「本笔金额 ≤ 限额」条件时，
+     *       把该条件改为本笔金额单笔限额，并紧随其后补一条同限额的每日加法条件（组里已有每日条件则不补）。</li>
+     * </ol>
+     *
+     * @return 被改写的规则数（0 = 草稿已是当前形态，什么都没动）
+     */
+    @Transactional
+    public int upgradeDraft() {
+        C6RuleConfig config = configs.findById(RULE_CODE).orElse(null);
+        if (config == null || config.draftJson == null) return 0;
+        RuleSet set = normalize(read(config.draftJson));
+        List<Rule> upgraded = new ArrayList<>();
+        int changed = 0;
+        for (Rule r : set.rules()) {
+            JsonNode condition = r.condition();
+            if (condition == null || !condition.path("children").isArray()) { upgraded.add(r); continue; }
+            ArrayNode children = (ArrayNode) condition.get("children");
+            ObjectNode copy = condition.deepCopy();
+            ArrayNode out = copy.putArray("children");
+            Mandatory before = mandatory(condition);
+            boolean hasPerPayment = before.amountLeaf() != null, hasDaily = before.dailyLeaf() != null;
+            boolean firstToday = !children.isEmpty() && !isAdd(children.get(0)) && C6LimitFieldResolver.FIELD_TODAY_USED.equals(children.get(0).path("field").asText());
+            boolean touched = false;
+            for (JsonNode leaf : children) {
+                String field = leaf.path("field").asText("");
+                if (!isAdd(leaf) && C6LimitFieldResolver.FIELD_PROJECTED.equals(field)) {
+                    out.add(addLeaf(C6LimitFieldResolver.FIELD_TODAY_USED, C6LimitFieldResolver.FIELD_TXN_AMOUNT, decimal(leaf), failureCode(leaf).isEmpty() ? REASON_DAILY : failureCode(leaf)));
+                    touched = true;
+                    continue;
+                }
+                if (leaf == children.get(0) && firstToday && !hasPerPayment) {
+                    // 第一个条件误用了当日累计字段充当单笔限额：改成本笔金额单笔限额，并补每日加法条件
+                    ObjectNode perPayment = limitLeaf(C6LimitFieldResolver.FIELD_TXN_AMOUNT, decimal(leaf), REASON_PER_PAYMENT);
+                    out.add(perPayment);
+                    if (!hasDaily) out.add(addLeaf(C6LimitFieldResolver.FIELD_TODAY_USED, C6LimitFieldResolver.FIELD_TXN_AMOUNT, decimal(leaf), REASON_DAILY));
+                    touched = true;
+                    continue;
+                }
+                out.add(leaf.deepCopy());
+            }
+            if (touched) changed++;
+            upgraded.add(touched ? new Rule(r.ruleId(), r.name(), r.enabled(), r.scope(), copy, r.source()) : r);
+        }
+        if (changed == 0) return 0;
+        RuleSet next = new RuleSet(RULE_CODE, RULE_TYPE, upgraded);
+        String beforeJson = config.draftJson;
+        config.draftJson = write(next);
+        config.draftUpdatedBy = "system";
+        config.draftUpdatedAt = now();
+        config.draftVersion++;
+        configs.save(config);
+        audit.save(new RuleAudit(AUDIT_TYPE, RULE_CODE, "UPGRADE_DRAFT", "system", beforeJson, config.draftJson));
+        return changed;
     }
 
     /** 迁移映射清单（旧覆盖行 → 规则 ID），页面展示用。 */

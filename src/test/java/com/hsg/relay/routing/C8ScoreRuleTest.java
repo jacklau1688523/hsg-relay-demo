@@ -365,8 +365,11 @@ class C8ScoreRuleTest {
         assertThat(fields.findById("amountUsd").orElseThrow().dataType).isEqualTo("DECIMAL");
         assertThat(fields.findById("providerCode").orElseThrow().executionScope).isEqualTo("CANDIDATE");
         assertThat(fields.findById("transactionType").orElseThrow().dataType).isEqualTo("ENUM");
-        // 不重复注册：元数据里只有一个美元等价金额字段
-        assertThat(fields.findById("transactionAmountUsd")).isEmpty();
+        // 本笔美元等价金额：amountUsd（C8 等通用）与 transactionAmountUsd（C6 加法条件专用，CONTEXT、仅适用 C6）并存，后者不影响其它规则
+        FieldDefinition txnAmount = fields.findById("transactionAmountUsd").orElseThrow();
+        assertThat(txnAmount.dataType).isEqualTo("DECIMAL");
+        assertThat(txnAmount.executionScope).isEqualTo("CONTEXT");
+        assertThat(txnAmount.allowedRules).isEqualTo("C6");
         // 人工维护的字段不被覆盖
         assertThat(fields.findById("clientSegment").orElseThrow().fieldName).isEqualTo("客户分层");
     }

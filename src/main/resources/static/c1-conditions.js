@@ -261,7 +261,9 @@ function c1RenderLeaf(node,path){
   if(stale)c1Notices.push(`字段 ${f.fieldName} 的条件值「${current}」不在元数据中心当前可选值中，请重新选择`);
   const listed=stale?[current,...values]:values;
   const control=values.length?`<select aria-label="条件值" onchange="c1Change('${path}','value',this.value)">${listed.map(v=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(v)}${stale&&v===current?'（已不在可选值中）':''}</option>`).join('')}</select>`:`<input aria-label="条件值" value="${esc(node.value)}" placeholder="${node.operator==='IN'?'多个值用逗号分隔':f.dataType==='STRING_SET'?'输入要判断的单个元素，如客户编号':'输入条件值'}" oninput="c1Change('${path}','value',this.value)" ${['DECIMAL','INTEGER'].includes(f.dataType)?'type="number" step="any"':''}>`;
-  return `<div class="c1-line"><select aria-label="条件字段" onchange="c1Change('${path}','field',this.value)">${fields.map(x=>`<option value="${esc(x.fieldCode)}" ${x.fieldCode===node.field?'selected':''}>${esc(c1FieldLabel(x))}</option>`).join('')}</select><select aria-label="比较方式" onchange="c1Change('${path}','operator',this.value)">${operatorOptionHtml(ops,node.operator)}</select>${control}<button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')" aria-label="删除条件">✕</button></div>${C1H.leafExtra?C1H.leafExtra(node,path):''}`;
+  // 条件左侧：默认是「字段」下拉；宿主页面可通过 C1_EDITOR_HOOKS.leafLeft(node, path, fields) 换成自己的控件（如 C6 的「字段 + 字段」加法模式）
+  const left = C1H.leafLeft ? C1H.leafLeft(node, path, fields) : `<select aria-label="条件字段" onchange="c1Change('${path}','field',this.value)">${fields.map(x=>`<option value="${esc(x.fieldCode)}" ${x.fieldCode===node.field?'selected':''}>${esc(c1FieldLabel(x))}</option>`).join('')}</select>`;
+  return `<div class="c1-line">${left}<select aria-label="比较方式" onchange="c1Change('${path}','operator',this.value)">${operatorOptionHtml(ops,node.operator)}</select>${control}<button type="button" class="btn secondary tiny" onclick="c1Remove('${path}')" aria-label="删除条件">✕</button></div>${C1H.leafExtra?C1H.leafExtra(node,path):''}`;
 }
 
 // ---------- 函数条件 ----------

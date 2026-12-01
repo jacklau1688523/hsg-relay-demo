@@ -6,6 +6,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.googlecode.aviator.AviatorEvaluator;
 import com.googlecode.aviator.AviatorEvaluatorInstance;
 import com.googlecode.aviator.Expression;
+import com.googlecode.aviator.runtime.function.AbstractFunction;
+import com.googlecode.aviator.runtime.type.AviatorDecimal;
+import com.googlecode.aviator.runtime.type.AviatorObject;
 import com.hsg.relay.domain.FieldDefinition;
 import com.hsg.relay.function.BusinessFunction;
 import com.hsg.relay.function.FieldResolver;
@@ -25,6 +28,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.MathContext;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.time.format.DateTimeFormatter;
@@ -40,6 +45,10 @@ public class ExpressionService {
     public static final int MAX_FUNCTION_NODES = 20;
     /** 编译期给函数返回值变量的临时名；拓扑排序后换成 __fnN。两侧的双下划线保证替换时不会前缀误伤。 */
     private static final String TEMP_VARIABLE = "__t";
+    /** 受控加法函数：字段 A + 字段 B，BigDecimal.add，操作数为空或不是精确数值时直接报错（不按 0 处理）。 */
+    public static final String DECIMAL_ADD = "__decimalAdd";
+    private static final List<String> NUMERIC_TYPES = List.of("DECIMAL", "INTEGER");
+    private static final MathContext MC = MathContext.DECIMAL128;
 /** 求值过程日志：DEBUG 级别，每次 {@link #evaluate(Compiled, Map, RuleExecutionContext, String)} 输出一个多行块；开关见 application.yml 的 logging.level。 */
     private static final Logger log = LoggerFactory.getLogger(ExpressionService.class);
 
@@ -55,6 +64,28 @@ public class ExpressionService {
         this.functions = functions;
         this.fieldResolver = fieldResolver;
         this.fieldValues = fieldValues;
+        engine.addFunction(new DecimalAddFunction());
+    }
+
+    /** {@link #DECIMAL_ADD} 的实现：两个操作数都必须是精确数值（BigDecimal / 整数），null、浮点数、字符串一律报错。 */
+    private static final class DecimalAddFunction extends AbstractFunction {
+        @Override
+        public String getName() {
+            return DECIMAL_ADD;
+        }
+
+        @Override
+        public AviatorObject call(Map<String, Object> env, AviatorObject a, AviatorObject b) {
+            return AviatorDecimal.valueOf(exact(a == null ? null : a.getValue(env), "字段 A").add(exact(b == null ? null : b.getValue(env), "字段 B"), MC));
+        }
+
+        private static BigDecimal exact(Object value, String which) {
+            if (value == null) throw new IllegalStateException("加法表达式的" + which + "取值为空，不能按 0 处理");
+            if (value instanceof BigDecimal decimal) return decimal;
+            if (value instanceof BigInteger big) return new BigDecimal(big);
+            if (value instanceof Integer || value instanceof Long || value instanceof Short || value instanceof Byte) return new BigDecimal(((Number) value).toString());
+            throw new IllegalStateException("加法表达式的" + which + "取值不是精确数值（" + value.getClass().getSimpleName() + "），不能参与相加");
+        }
     }
 
     /**
@@ -69,7 +100,8 @@ public class ExpressionService {
                        String functionCode, Map<String, Object> arguments,
                        @JsonInclude(JsonInclude.Include.NON_NULL) String id,
                        @JsonInclude(JsonInclude.Include.NON_NULL) String alias,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean rootGroups) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean rootGroups,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) LeftOperand leftOperand) {
         @JsonCreator
         public Node {
             if (type == null) type = children != null && !children.isEmpty() ? "GROUP" : functionCode == null ? "FIELD" : "FUNCTION";
@@ -101,11 +133,29 @@ public class ExpressionService {
             this(type, logic, children, field, operator, value, functionCode, arguments, id, null, null);
         }
 
+        /** 旧版十一参构造（带别名与根条件组标记）：不带左操作数表达式，已有调用方和测试继续使用。 */
+        public Node(String type, String logic, List<Node> children, String field, String operator, Object value,
+                    String functionCode, Map<String, Object> arguments, String id, String alias, Boolean rootGroups) {
+            this(type, logic, children, field, operator, value, functionCode, arguments, id, alias, rootGroups, null);
+        }
+
         /** 仅代码判断用，不作为 JSON 属性输出（条件树 JSON 只含节点自身的字段）。 */
         @JsonIgnore
         public boolean isFunction() {
             return "FUNCTION".equals(type);
         }
+    }
+
+    /**
+     * 受控左操作数（仅 FIELD 节点、可选）：目前只支持 source=EXPRESSION、operation=ADD、恰好两个 source=FIELD 的操作数，
+     * 即「元数据字段 A + 元数据字段 B 运算符 常量」。页面只提交这个结构，不接受任何表达式文本；编译成引擎内置的
+     * {@link #DECIMAL_ADD} 函数调用，相加与比较都在 Java 侧用 BigDecimal 完成，不经过 double。
+     * 节点的 field 仍为字段 A（引用统计、校验、回显都沿用）。
+     */
+    public record Operand(String source, String fieldCode, Object value) {
+    }
+
+    public record LeftOperand(String source, String operation, List<Operand> operands) {
     }
 
     public record Preview(Node tree, Map<String, Object> variables, String ruleCode) {
@@ -311,7 +361,11 @@ public class ExpressionService {
     private void collect(Node node, Set<String> result) {
         if (node == null) return;
         if (node.children() != null && !node.children().isEmpty()) node.children().forEach(child -> collect(child, result));
-        else if (node.field() != null) result.add(node.field());
+        else if (node.field() != null) {
+            result.add(node.field());
+            if (node.leftOperand() != null && node.leftOperand().operands() != null)
+                node.leftOperand().operands().stream().map(Operand::fieldCode).filter(Objects::nonNull).forEach(result::add);
+        }
     }
 
     public PreviewResult preview(Preview req) {
@@ -432,7 +486,13 @@ if (n.children() != null && !n.children().isEmpty()) {
         // 元素来自交易或其它字段时用函数条件 collectionContains）
         if (FieldResolver.isDataResolved(f)) resolvedFields.add(f.fieldCode);
         if (FieldValueService.isSet(f.dataType)) return compileSetLeaf(n, f, leaves);
+        // 左操作数为「字段 A + 字段 B」：A 仍是上面校验过的 n.field，B 在这里做同样的校验并登记引用
+        Text left = n.leftOperand() == null ? new Text(f.fieldCode, f.fieldCode) : compileLeftOperand(n, f, ruleCode, pending, boundFields, resolvedFields, leaves, graph);
         String literal = literal("字段 " + f.fieldCode, f.dataType, n.value());
+        if (left != null && n.leftOperand() != null) {
+            checkOption(f, n.value().toString());
+            return new Text("(" + left.expression() + " " + symbol(n.operator()) + " " + literal + ")", "(" + left.readable() + " " + symbol(n.operator()) + " " + literal + ")");
+        }
         if ("IN".equals(n.operator())) {
             if (List.of("DECIMAL", "INTEGER", "BOOLEAN").contains(f.dataType))
                 throw new IllegalArgumentException("该类型不支持 IN");
@@ -445,6 +505,38 @@ if (n.children() != null && !n.children().isEmpty()) {
         checkOption(f, n.value().toString());
         String text = "(" + f.fieldCode + " " + symbol(n.operator()) + " " + literal + ")";
         return leaf(text, leaves);
+    }
+
+    /**
+     * 编译受控左操作数「字段 A + 字段 B」：只接受 EXPRESSION / ADD / 两个 FIELD 操作数；两个字段都须存在、启用、适用当前规则、
+     * 为 DECIMAL 或 INTEGER；函数绑定字段与数据解析字段按普通字段条件一样登记，求值时由引擎取值。
+     * 表达式写成 {@link #DECIMAL_ADD}(A, B)，可读形式为 (A + B)。
+     */
+    private Text compileLeftOperand(Node n, FieldDefinition a, String ruleCode, List<Pending> pending, Map<String, FunctionExecutionService.Validated> boundFields,
+                                    Set<String> resolvedFields, List<Leaf> leaves, Graph graph) {
+        LeftOperand left = n.leftOperand();
+        if (!"EXPRESSION".equals(left.source()) || !"ADD".equals(left.operation()) || left.operands() == null || left.operands().size() != 2)
+            throw new IllegalArgumentException("左操作数只支持「字段 + 字段」加法表达式（EXPRESSION / ADD，两个 FIELD 操作数）");
+        if (!NUMERIC_TYPES.contains(a.dataType))
+            throw new IllegalArgumentException("字段 " + a.fieldCode + " 的类型为 " + a.dataType + "，不能参与加法（须为 DECIMAL / INTEGER）");
+        List<String> codes = new ArrayList<>();
+        for (Operand operand : left.operands()) {
+            if (!"FIELD".equals(operand.source()) || operand.fieldCode() == null || operand.fieldCode().isBlank())
+                throw new IllegalArgumentException("加法表达式的操作数只能是元数据字段（source=FIELD）");
+            FieldDefinition d = fields.findById(operand.fieldCode().trim()).orElseThrow(() -> new IllegalArgumentException("非法字段: " + operand.fieldCode()));
+            if (!NUMERIC_TYPES.contains(d.dataType))
+                throw new IllegalArgumentException("字段 " + d.fieldCode + " 的类型为 " + d.dataType + "，不能参与加法（须为 DECIMAL / INTEGER）");
+            if (!d.enabled || (ruleCode != null && !Arrays.asList(d.allowedRules.split(",")).contains(ruleCode)))
+                throw new IllegalArgumentException("字段 " + d.fieldCode + " 不适用于当前规则");
+            if (fieldResolver.isFunctionBound(d)) boundFields.putIfAbsent(d.fieldCode, boundFunction(d, ruleCode));
+            if (FieldResolver.isDataResolved(d)) resolvedFields.add(d.fieldCode);
+            codes.add(d.fieldCode);
+        }
+        if (!codes.get(0).equals(a.fieldCode))
+            throw new IllegalArgumentException("加法表达式的第一个字段须与条件字段一致（" + a.fieldCode + "）");
+        String expression = DECIMAL_ADD + "(" + codes.get(0) + ", " + codes.get(1) + ")";
+        String readable = "(" + codes.get(0) + " + " + codes.get(1) + ")";
+        return new Text(expression, readable);
     }
 
     /** 集合字段条件：CONTAINS / NOT_CONTAINS，条件值是要判断的单个元素；用 Aviator 的 include 做成员判断，与 collectionContains 语义一致。 */

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.hsg.relay.service.ExpressionService;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.hsg.relay.domain.FieldDefinition;
 import com.hsg.relay.repo.FieldDefinitionRepository;
@@ -29,6 +30,7 @@ class C6RuleTest {
     @Autowired CommercialMtdService mtd;
     @Autowired C3Service c3;
     @Autowired ObjectMapper json;
+    @Autowired ExpressionService rulesExpressionService;
     @Autowired RoutingDocumentRepository docs;
     @Autowired FieldDefinitionRepository fields;
     @Autowired com.hsg.relay.repo.RuleAuditRepository audits;
@@ -152,7 +154,15 @@ class C6RuleTest {
         var gdSummary = rules.check(draft.rules()).rules().get(11);
         assertThat(gdSummary.perPaymentUsd()).isEqualByComparingTo("2000000");
         assertThat(gdSummary.dailyUsd()).isEqualByComparingTo("10000000");
-        assertThat(gdSummary.expression()).contains("amountUsd").contains("providerProjectedDailyUsedUsd");
+        // 迁移后的默认形态：单笔 = 本笔金额 ≤ 限额；每日 = 合作方当日累计 + 本笔金额 ≤ 限额（加法条件）
+        var gdCondition = gd.condition();
+        assertThat(gdCondition.get("children").get(0).path("field").asText()).isEqualTo("transactionAmountUsd");
+        assertThat(gdCondition.get("children").get(0).path("failureCode").asText()).isEqualTo("LIMIT_PER_PAYMENT");
+        var daily = gdCondition.get("children").get(1);
+        assertThat(daily.path("field").asText()).isEqualTo("providerTodayUsedUsd");
+        assertThat(daily.path("leftOperand").path("operation").asText()).isEqualTo("ADD");
+        assertThat(daily.path("leftOperand").path("operands").get(1).path("fieldCode").asText()).isEqualTo("transactionAmountUsd");
+        assertThat(gdSummary.expression()).contains("transactionAmountUsd").contains("(providerTodayUsedUsd + transactionAmountUsd) <= 10000000");
     }
 
     @Test
@@ -258,6 +268,12 @@ class C6RuleTest {
         }
         assertThat(amount.allowedRules).contains("C8").contains("C6");   // 复用已有字段，不重复建同义字段
         com.hsg.relay.config.C6RuleMetadataSeed.resolved(fields, audits, json, "providerTodayUsedUsd", "重复登记不改名");
+        FieldDefinition txn = fields.findById("transactionAmountUsd").orElseThrow();
+        assertThat(txn.dataType).isEqualTo("DECIMAL");
+        assertThat(txn.executionScope).isEqualTo("CONTEXT");   // 只用引擎已有的 CONTEXT 作用域，不新增作用域
+        assertThat(txn.valueSource).isEqualTo("DATA_RESOLVER");
+        assertThat(txn.resolverCode).isEqualTo(C6LimitFieldResolver.RESOLVER_CODE);
+        assertThat(txn.allowedRules).isEqualTo("C6");
         com.hsg.relay.config.C6RuleMetadataSeed.resolved(fields, audits, json, "amountUsd", "x");
         assertThat(fields.findById("providerTodayUsedUsd").orElseThrow().allowedRules).isEqualTo("C6");
         assertThat(fields.findById("providerTodayUsedUsd").orElseThrow().fieldName).isEqualTo("合作方当日累计金额 USD");
@@ -766,4 +782,284 @@ class C6RuleTest {
         assertThat(rules.audits()).extracting(a -> a.operation).contains("MIGRATE");
         assertThat(rules.migrationReport()).containsEntry("published", false).containsKey("mappings");
     }
+
+    // ---------- 加法计算：元数据字段 A + 元数据字段 B ----------
+
+    /** 新形态的规则：单笔 = 本笔金额 ≤ perPayment；每日 = 当日累计 + 本笔金额 ≤ daily。 */
+    private ObjectNode addRule(String ruleId, String name, List<String> providers, String perPayment, String daily) {
+        ObjectNode root = json.createObjectNode();
+        root.put("type", "GROUP").put("logic", "AND").put("alias", name).put("ruleId", ruleId).put("enabled", true);
+        ObjectNode scope = root.putObject("scope");
+        ArrayNode providersNode = scope.putArray("providers"); providers.forEach(providersNode::add);
+        scope.put("currency", "ALL").put("country", "ALL").put("region", "ALL");
+        scope.putArray("bics");
+        scope.putArray("charges");
+        ArrayNode children = root.putArray("children");
+        children.add(leaf("transactionAmountUsd", perPayment, "LIMIT_PER_PAYMENT"));
+        ObjectNode dailyLeaf = leaf("providerTodayUsedUsd", daily, "LIMIT_DAILY");
+        ObjectNode left = dailyLeaf.putObject("leftOperand");
+        left.put("source", "EXPRESSION").put("operation", "ADD");
+        ArrayNode operands = left.putArray("operands");
+        operands.addObject().put("source", "FIELD").put("fieldCode", "providerTodayUsedUsd");
+        operands.addObject().put("source", "FIELD").put("fieldCode", "transactionAmountUsd");
+        children.add(dailyLeaf);
+        return root;
+    }
+
+    /** 只含一条新形态规则（PROV-T1 / PROV-W，单笔 2,000,000，每日 100,000）并发布。 */
+    private void publishAddRules() throws Exception {
+        ObjectNode wrapper = json.createObjectNode();
+        wrapper.put("type", "GROUP").put("rootGroups", true);
+        ArrayNode roots = wrapper.putArray("children");
+        roots.add(addRule("C6-ADD-T1", "T1 加法限额", List.of("PROV-T1"), "2000000", "100000"));
+        roots.add(addRule("C6-ADD-W", "W 加法限额", List.of("PROV-W"), "2000000", "100000"));
+        save(wrapper);
+        publish();
+    }
+
+    private C6RuleService.ConditionResult dailyCondition(C6RuleService.Simulation r) {
+        return r.outcome().conditions().stream().filter(c -> "providerTodayUsedUsd".equals(c.field())).findFirst().orElseThrow();
+    }
+
+    @Test
+    void addExpressionPassesWhenSumWithinLimit() throws Exception {
+        publishAddRules();
+        var r = rules.simulate(sim("PROV-T1", new BigDecimal("10000"), new BigDecimal("80000"), AT));
+        assertThat(r.passed()).isTrue();
+        var daily = dailyCondition(r);
+        assertThat(daily.operands()).extracting(C6RuleService.OperandValue::value).containsExactly("80000", "10000");
+        assertThat(daily.actual()).isEqualTo("90000");
+        assertThat(daily.passed()).isTrue();
+    }
+
+    @Test
+    void addExpressionFailsWithDailyCodeWhenSumExceedsLimit() throws Exception {
+        publishAddRules();
+        var r = rules.simulate(sim("PROV-T1", new BigDecimal("20000"), new BigDecimal("90000"), AT));
+        assertThat(r.status()).isEqualTo("FAIL");
+        assertThat(r.reasons()).containsExactly("LIMIT_DAILY");
+        assertThat(dailyCondition(r).actual()).isEqualTo("110000");
+        assertThat(dailyCondition(r).passed()).isFalse();
+    }
+
+    @Test
+    void addExpressionBoundaryIsInclusive() throws Exception {
+        publishAddRules();
+        var equal = rules.simulate(sim("PROV-T1", new BigDecimal("20000"), new BigDecimal("80000"), AT));
+        assertThat(equal.passed()).isTrue();
+        assertThat(equal.outcome().projectedDailyUsd()).isEqualByComparingTo("100000");
+        var over = rules.simulate(sim("PROV-T1", new BigDecimal("20000.01"), new BigDecimal("80000"), AT));
+        assertThat(over.reasons()).containsExactly("LIMIT_DAILY");
+    }
+
+    @Test
+    void addExpressionUsesBigDecimalPrecision() throws Exception {
+        save(wrapperOf(addRule("C6-ADD-P", "精度", List.of("PROV-T1"), "2000000", "0.30")));
+        publish();
+        assertThat(rules.simulate(sim("PROV-T1", new BigDecimal("0.20"), new BigDecimal("0.10"), AT)).passed()).isTrue();   // double 下 0.1 + 0.2 > 0.3
+        assertThat(rules.simulate(sim("PROV-T1", new BigDecimal("0.20"), new BigDecimal("0.10"), AT)).outcome().projectedDailyUsd()).isEqualByComparingTo("0.30");
+        assertThat(rules.simulate(sim("PROV-T1", new BigDecimal("0.21"), new BigDecimal("0.10"), AT)).reasons()).containsExactly("LIMIT_DAILY");
+        // 大数 + 小数位：按十进制精确相加
+        assertThat(rules.simulate(sim("PROV-T1", new BigDecimal("0.22"), new BigDecimal("1234567890123456.78"), AT)).outcome().projectedDailyUsd())
+                .isEqualByComparingTo("1234567890123457.00");
+    }
+
+    @Test
+    void addExpressionFailsClosedWhenMetadataOrValueMissing() throws Exception {
+        publishAddRules();
+        // 元数据被停用：条件不能编译 → 评估失败（不按 0、不默认通过）
+        FieldDefinition today = fields.findById("providerTodayUsedUsd").orElseThrow();
+        today.enabled = false;
+        fields.save(today);
+        var r = rules.simulate(sim("PROV-T1", new BigDecimal("10000"), new BigDecimal("80000"), AT));
+        assertThat(r.status()).isEqualTo("LIMIT_EVALUATION_ERROR");
+        assertThat(r.reasons()).containsExactly("LIMIT_EVALUATION_ERROR");
+        today.enabled = true;
+        fields.save(today);
+        // 当日累计没有加载（传 null 以外的路径：解析器拿不到数据）：直接验证解析器不把空值当 0
+        var context = com.hsg.relay.function.RuleExecutionContext.c6(java.util.Map.of("transaction.amountUsd", new BigDecimal("10")), AT.toLocalDateTime());
+        assertThatThrownBy(() -> new C6LimitFieldResolver().resolve("providerTodayUsedUsd", context)).hasMessageContaining("不能按 0 处理");
+        var noAmount = com.hsg.relay.function.RuleExecutionContext.c6(new java.util.HashMap<>(), AT.toLocalDateTime());
+        noAmount.supply(C6LimitFieldResolver.DAILY_USAGE_KEY, new CommercialMtdService.Snapshot.DailyUsage("PROV-T1", AT.toLocalDate(), BigDecimal.ZERO, 0, AT, "test"));
+        assertThatThrownBy(() -> new C6LimitFieldResolver().resolve("transactionAmountUsd", noAmount)).hasMessageContaining("未提供");
+    }
+
+    @Test
+    void engineDecimalAddRejectsNullAndNonNumericOperands() {
+        // 引擎层：加法函数对空值 / 字符串直接报错（不会把 null 当 0、不会做字符串拼接）
+        ExpressionService expressions = rulesExpressionService;
+        var a = new ExpressionService.Node("FIELD", null, null, "amountUsd", "LTE", "5", null, null, null, null, null,
+                new ExpressionService.LeftOperand("EXPRESSION", "ADD", List.of(new ExpressionService.Operand("FIELD", "amountUsd", null), new ExpressionService.Operand("FIELD", "amountUsd", null))));
+        var compiled = expressions.compileDetailed(a, "C8");
+        java.util.Map<String, Object> vars = new java.util.HashMap<>();
+        vars.put("amountUsd", null);
+        assertThatThrownBy(() -> expressions.evaluate(compiled, vars, null, "test")).hasMessageContaining("取值为空");
+        vars.put("amountUsd", "abc");
+        assertThatThrownBy(() -> expressions.evaluate(compiled, vars, null, "test")).hasMessageContaining("不是有效数字");   // 字段取值校验先拦住非法数字
+        vars.put("amountUsd", new BigDecimal("2.5"));
+        assertThat(expressions.evaluate(compiled, vars, null, "test").matched()).isTrue();   // 5 ≤ 5
+        assertThat(compiled.readable()).isEqualTo("((amountUsd + amountUsd) <= 5)");
+        assertThat(compiled.expression()).contains(ExpressionService.DECIMAL_ADD + "(amountUsd, amountUsd)");
+        // 左操作数结构不受支持时在编译期拒绝：操作数不是字段 / 字段类型不是数值
+        var bad = new ExpressionService.Node("FIELD", null, null, "amountUsd", "LTE", "5", null, null, null, null, null,
+                new ExpressionService.LeftOperand("EXPRESSION", "ADD", List.of(new ExpressionService.Operand("CONSTANT", null, "1"), new ExpressionService.Operand("FIELD", "amountUsd", null))));
+        assertThatThrownBy(() -> expressions.compileDetailed(bad, "C8")).hasMessageContaining("只能是元数据字段");
+        var nonNumeric = new ExpressionService.Node("FIELD", null, null, "paymentCurrency", "EQ", "USD", null, null, null, null, null,
+                new ExpressionService.LeftOperand("EXPRESSION", "ADD", List.of(new ExpressionService.Operand("FIELD", "paymentCurrency", null), new ExpressionService.Operand("FIELD", "amountUsd", null))));
+        assertThatThrownBy(() -> expressions.compileDetailed(nonNumeric, "C8")).hasMessageContaining("不能参与加法");
+    }
+
+    @Test
+    void addExpressionTodayUsedIsIsolatedPerProviderAndExcludesThisPayment() throws Exception {
+        publishAddRules();
+        // 台账：PROV-T1 当天已路由 95,000（同一 paymentId 两条记录只能算一次）；PROV-W 没有记录
+        ledger("add-a", "P-ADD", "PROV-T1", "95000", AT.minusHours(1), "ROUTE");
+        ledger("add-a2", "P-ADD", "PROV-T1", "95000", AT.minusMinutes(30), "ROUTE");
+        var t1 = rules.simulate(sim("PROV-T1", new BigDecimal("10000"), null, AT));
+        assertThat(t1.outcome().todayUsedUsd()).isEqualByComparingTo("95000");
+        assertThat(dailyCondition(t1).operands()).extracting(C6RuleService.OperandValue::value).containsExactly("95000", "10000");
+        assertThat(t1.reasons()).containsExactly("LIMIT_DAILY");
+        var w = rules.simulate(sim("PROV-W", new BigDecimal("10000"), null, AT));
+        assertThat(w.outcome().todayUsedUsd()).isEqualByComparingTo("0");
+        assertThat(w.passed()).isTrue();
+        // 模拟本身不写台账：再次模拟累计不变（本笔金额没有被重复统计）
+        assertThat(rules.simulate(sim("PROV-W", new BigDecimal("10000"), null, AT)).outcome().todayUsedUsd()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void addExpressionSavesReloadsPublishesAndSimulates() throws Exception {
+        ObjectNode wrapper = wrapperOf(addRule("C6-ADD-R", "回显", List.of("PROV-T1"), "1500000", "120000.5"));
+        wrapper.withArray("children").add(addRule("C6-ADD-R2", "第二条", List.of("PROV-W"), "1", "2"));
+        assertThat(rules.check(wrapper.toString()).ok()).isTrue();
+        assertThat(rules.compileView(wrapper.toString()).get("ok")).isEqualTo(true);
+        save(wrapper);
+        // 重新加载：加法结构原样回显
+        var reloaded = (ObjectNode) rules.view().draft().tree().get("children").get(0);
+        assertThat(reloaded.path("children").get(1).path("leftOperand").path("operands").get(0).path("fieldCode").asText()).isEqualTo("providerTodayUsedUsd");
+        assertThat(reloaded.path("children").get(1).path("leftOperand").path("operands").get(1).path("fieldCode").asText()).isEqualTo("transactionAmountUsd");
+        var published = publish();
+        var condition = published.rules().rules().get(0).condition();
+        assertThat(condition.path("children").get(1).path("leftOperand").path("operation").asText()).isEqualTo("ADD");
+        assertThat(published.summary().get(0).expression()).contains("(providerTodayUsedUsd + transactionAmountUsd) <= 120000.5");
+        assertThat(published.summary().get(0).dailyUsd()).isEqualByComparingTo("120000.5");
+        var r = rules.simulate(sim("PROV-T1", new BigDecimal("20000.25"), new BigDecimal("100000.25"), AT));
+        assertThat(r.outcome().ruleVersion()).isEqualTo(published.version());
+        assertThat(r.passed()).isTrue();
+        assertThat(dailyCondition(r).actual()).isEqualTo("120000.50");
+        // 可读表达式与版本快照保持加法结构
+        assertThat(rules.version(published.version()).rules().rules().get(0).condition().path("children").get(1).has("leftOperand")).isTrue();
+    }
+
+    @Test
+    void addExpressionCannotCombineDerivedProjectedFieldWithAmount() throws Exception {
+        ObjectNode rule = addRule("C6-ADD-X", "重复相加", List.of("PROV-T1"), "2000000", "100000");
+        ObjectNode daily = (ObjectNode) rule.get("children").get(1);
+        ((ObjectNode) daily.get("leftOperand").get("operands").get(1)).put("fieldCode", "providerProjectedDailyUsedUsd");
+        var errors = rules.check(wrapperOf(rule).toString()).errors();
+        assertThat(errors).anySatisfy(e -> assertThat(e).contains("已包含本笔金额"));
+        // 草稿可以存（灵活配置），但发布前检查拦住
+        save(wrapperOf(rule));
+        assertThat(rules.checkDraft().ok()).isFalse();
+        assertThatThrownBy(() -> publish()).hasMessageContaining("已包含本笔金额");
+        assertThat(rules.view().published()).isNull();
+    }
+
+    @Test
+    void mandatoryLimitsCannotBeBypassedByOr() throws Exception {
+        // 单笔 2,000,000；每日加法条件被包进 OR 组，旁边放一个必然成立的大额条件：OR 为真也不能放过每日限额
+        ObjectNode rule = addRule("C6-ADD-OR", "OR 绕过", List.of("PROV-T1"), "2000000", "100000");
+        ArrayNode children = (ArrayNode) rule.get("children");
+        JsonNode daily = children.remove(1);
+        ObjectNode or = json.createObjectNode();
+        or.put("type", "GROUP").put("logic", "OR");
+        or.putArray("children").add(daily);
+        or.withArray("children").add(leaf("transactionAmountUsd", "5000000", "LIMIT_CONDITION"));
+        children.add(or);
+        save(wrapperOf(rule));
+        publish();
+        var r = rules.simulate(sim("PROV-T1", new BigDecimal("100000"), new BigDecimal("9950000"), AT));
+        assertThat(r.passed()).isFalse();
+        assertThat(r.reasons()).containsExactly("LIMIT_DAILY");
+        // 其它条件的 AND / OR 语义不变：OR 组里的另一个条件成立与否不影响结论
+        assertThat(rules.simulate(sim("PROV-T1", new BigDecimal("3000000"), new BigDecimal("9950000"), AT)).reasons()).containsExactly("LIMIT_PER_PAYMENT", "LIMIT_DAILY");
+        // 单笔条件同样不能被 OR 绕过
+        ObjectNode rule2 = addRule("C6-ADD-OR2", "单笔 OR 绕过", List.of("PROV-T1"), "2000000", "100000");
+        ArrayNode children2 = (ArrayNode) rule2.get("children");
+        JsonNode perPayment = children2.remove(0);
+        ObjectNode or2 = json.createObjectNode();
+        or2.put("type", "GROUP").put("logic", "OR");
+        or2.putArray("children").add(perPayment);
+        or2.withArray("children").add(leaf("providerTodayUsedUsd", "999999999", "LIMIT_CONDITION"));
+        children2.insert(0, or2);
+        save(wrapperOf(rule2));
+        publish(LocalDateTime.now().plusSeconds(1));
+        assertThat(rules.simulate(sim("PROV-T1", new BigDecimal("3000000"), BigDecimal.ZERO, AT)).reasons()).contains("LIMIT_PER_PAYMENT");
+    }
+
+    @Test
+    void legacyPlainFieldConditionsStillWork() throws Exception {
+        // 旧写法（amountUsd + providerProjectedDailyUsedUsd）照常执行：原因码、强制条件识别都不变
+        ObjectNode legacy = rule("C6-LEGACY", "旧写法", "PROV-T1", "ALL", "ALL", "ALL", "2000000", "150000");
+        save(wrapperOf(legacy));
+        publish();
+        var over = rules.simulate(sim("PROV-T1", new BigDecimal("100000"), new BigDecimal("95000"), AT));
+        assertThat(over.reasons()).containsExactly("LIMIT_DAILY");
+        var perPayment = rules.simulate(sim("PROV-T1", new BigDecimal("2000000.01"), BigDecimal.ZERO, AT));
+        assertThat(perPayment.reasons()).containsExactly("LIMIT_PER_PAYMENT", "LIMIT_DAILY");   // 本笔 2,000,000.01 同样超出每日 150,000
+        assertThat(rules.simulate(sim("PROV-T1", new BigDecimal("10000"), BigDecimal.ZERO, AT)).passed()).isTrue();
+        assertThat(rules.view().published().summary().get(0).expression()).isEqualTo("((amountUsd <= 2000000) && (providerProjectedDailyUsedUsd <= 150000))");
+    }
+
+    @Test
+    void upgradeDraftRewritesLegacyDraftOnlyAndKeepsPublishedHistory() throws Exception {
+        // 先按旧写法发布 v1，再保存一份旧写法草稿：升级只改草稿，v1 快照原样
+        save(wrapperOf(rule("C6-UP", "升级前", "PROV-T1", "ALL", "ALL", "ALL", "2000000", "100000")));
+        var v1 = publish();
+        String v1Json = v1.rules().rules().get(0).condition().toString();
+        int draftVersion = rules.view().draft().version();
+        assertThat(rules.upgradeDraft()).isEqualTo(1);
+        var draft = rules.view().draft();
+        assertThat(draft.version()).isEqualTo(draftVersion + 1);   // 版本号递增：页面持有旧草稿版本号的保存会被拒绝
+        var children = draft.rules().rules().get(0).condition().get("children");
+        assertThat(children.get(0).path("field").asText()).isEqualTo("amountUsd");   // 单笔条件原样
+        assertThat(children.get(1).path("leftOperand").path("operation").asText()).isEqualTo("ADD");
+        assertThat(children.get(1).path("value").asText()).isEqualTo("100000");
+        assertThat(children.get(1).path("failureCode").asText()).isEqualTo("LIMIT_DAILY");
+        assertThat(rules.upgradeDraft()).isEqualTo(0);   // 幂等
+        assertThat(rules.version(v1.version()).rules().rules().get(0).condition().toString()).isEqualTo(v1Json);
+        assertThat(audits.findAll().stream().filter(a -> "UPGRADE_DRAFT".equals(a.operation)).count()).isEqualTo(1);
+    }
+
+    @Test
+    void upgradeDraftFixesFirstConditionThatMisusedTodayUsed() throws Exception {
+        // 第一个条件误用了「当日累计」充当单笔限额：改成本笔金额单笔限额，并补每日加法条件
+        ObjectNode rule = json.createObjectNode();
+        rule.put("type", "GROUP").put("logic", "AND").put("alias", "误用").put("ruleId", "C6-FIX").put("enabled", true);
+        ObjectNode scope = rule.putObject("scope");
+        scope.putArray("providers").add("PROV-T1");
+        scope.put("currency", "ALL").put("country", "ALL").put("region", "ALL");
+        scope.putArray("bics");
+        scope.putArray("charges");
+        ArrayNode children = rule.putArray("children");
+        children.add(leaf("providerTodayUsedUsd", "500000", "LIMIT_CONDITION"));
+        children.add(leaf("providerTodayUsedUsd", "4", "LIMIT_CONDITION"));
+        save(wrapperOf(rule));
+        assertThat(rules.upgradeDraft()).isEqualTo(1);
+        var fixed = rules.view().draft().rules().rules().get(0).condition().get("children");
+        assertThat(fixed.size()).isEqualTo(3);
+        assertThat(fixed.get(0).path("field").asText()).isEqualTo("transactionAmountUsd");
+        assertThat(fixed.get(0).path("failureCode").asText()).isEqualTo("LIMIT_PER_PAYMENT");
+        assertThat(fixed.get(1).path("leftOperand").path("operation").asText()).isEqualTo("ADD");
+        assertThat(fixed.get(1).path("value").asText()).isEqualTo("500000");
+        assertThat(fixed.get(2).path("value").asText()).isEqualTo("4");
+    }
+
+    private ObjectNode wrapperOf(ObjectNode... roots) {
+        ObjectNode wrapper = json.createObjectNode();
+        wrapper.put("type", "GROUP").put("rootGroups", true);
+        ArrayNode list = wrapper.putArray("children");
+        for (ObjectNode root : roots) list.add(root);
+        return wrapper;
+    }
 }
+
