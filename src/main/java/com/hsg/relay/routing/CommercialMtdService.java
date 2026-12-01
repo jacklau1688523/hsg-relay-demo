@@ -19,7 +19,9 @@ import java.util.*;
  *   <li>计入的交易状态：决策结果为 ROUTE（已选定该合作方）；REFER（没有路由出去）不计入任何合作方；</li>
  *   <li>去重 / 冲正：同一 paymentId 只算一笔，以决策时间最晚的一次已路由决策为准——同一笔付款先路由到 A、之后改判到 B，
  *       视为对 A 的冲正（A 不再计入，B 计入）。没有 paymentId 的决策各算一笔；</li>
- *   <li>月份：决策时间（请求的 at，香港时间）所在月；</li>
+ *   <li>决策时间：请求里的 at；at 为空时用台账记录的 decisionTime（服务端实际使用的香港时间）。两者都没有的旧记录无法归月，
+ *       不计入并在来源说明里注明条数；</li>
+ *   <li>月份：决策时间（香港时间）所在月；</li>
  *   <li>统计截止时间：决策时间 ≤ 本次 C9 的决策时间（回放历史决策时不会把之后的交易算进来）；</li>
  *   <li>金额：决策结果里的美元等价金额 amountUsd（BigDecimal）；旧记录没有该字段时按配置汇率折算。</li>
  * </ul>
@@ -30,14 +32,11 @@ public class CommercialMtdService {
     public static final ZoneId HKT = ZoneId.of("Asia/Hong_Kong");
     static final String DECISION_PREFIX = "DECISION-";
     public static final String RULE_TEXT = "来源：路由决策台账（DECISION-*）；计入状态：ROUTE；去重：同一 paymentId 以最晚一次决策为准（改判即冲正）；"
-            + "月份：决策时间（香港时间）所在月；截止：决策时间 ≤ 本次决策时间；笔数为决策笔数，不由金额推导";
+            + "决策时间：请求 at，为空时取台账记录的实际决策时间（旧记录两者皆无则不计入并注明）；月份：决策时间（香港时间）所在月；截止：决策时间 ≤ 本次决策时间；笔数为决策笔数，不由金额推导";
 
     /** 一个合作方一个月的统计结果。 */
     public record Stats(String providerCode, String monthKey, long transactionCount, BigDecimal amountUsd,
                         ZonedDateTime cutoff, String source, String ruleText) {
-        public static Stats empty(String providerCode, String monthKey, ZonedDateTime cutoff) {
-            return new Stats(providerCode, monthKey, 0L, BigDecimal.ZERO, cutoff, "路由决策台账（当月无记录，真实为 0）", RULE_TEXT);
-        }
     }
 
     /**
@@ -47,14 +46,24 @@ public class CommercialMtdService {
     public static final class Snapshot {
         private final Map<String, Map<String, List<Entry>>> byProvider;   // provider → month → entries
         private final ZonedDateTime loadedAt;
-        private final int decisions, routed, deduped;
+        private final int decisions, routed, deduped, undated;
 
-        private Snapshot(Map<String, Map<String, List<Entry>>> byProvider, ZonedDateTime loadedAt, int decisions, int routed, int deduped) {
+        private Snapshot(Map<String, Map<String, List<Entry>>> byProvider, ZonedDateTime loadedAt, int decisions, int routed, int deduped, int undated) {
             this.byProvider = byProvider;
             this.loadedAt = loadedAt;
             this.decisions = decisions;
             this.routed = routed;
             this.deduped = deduped;
+            this.undated = undated;
+        }
+
+        /** 无法归月的旧记录条数（未计入统计，在来源说明里明示，不静默丢弃）。 */
+        public int undated() {
+            return undated;
+        }
+
+        public String sourceNote() {
+            return undated == 0 ? "" : "；另有 " + undated + " 条旧决策记录没有决策时间，无法归月，未计入";
         }
 
         /** 合作方在某月的月累计（截止到 decisionTime）。 */
@@ -70,8 +79,8 @@ public class CommercialMtdService {
                 }
             }
             return count == 0
-                    ? Stats.empty(providerCode, monthKey, decisionTime)
-                    : new Stats(providerCode, monthKey, count, amount, decisionTime, "路由决策台账（" + count + " 笔）", RULE_TEXT);
+                    ? new Stats(providerCode, monthKey, 0L, BigDecimal.ZERO, decisionTime, "路由决策台账（当月无记录，真实为 0）" + sourceNote(), RULE_TEXT)
+                    : new Stats(providerCode, monthKey, count, amount, decisionTime, "路由决策台账（" + count + " 笔）" + sourceNote(), RULE_TEXT);
         }
 
         /** 快照覆盖的合作方与月份（测试与页面展示用）。 */
@@ -124,7 +133,7 @@ public class CommercialMtdService {
         // 去重：同一 key（paymentId，缺失时用决策号）只保留决策时间最晚的一条
         Map<String, Entry> latest = new HashMap<>();
         Map<String, JsonNode> requests = new HashMap<>();
-        int routed = 0, nonRouted = 0;
+        int routed = 0, nonRouted = 0, undated = 0;
         for (RoutingDocument d : all) {
             JsonNode root;
             try {
@@ -139,7 +148,11 @@ public class CommercialMtdService {
                 throw new IllegalStateException("MTD 读取失败：决策记录 " + d.id + " 缺少决策结果");
             String decisionId = response.path("decisionId").asText(d.id.substring(DECISION_PREFIX.length()));
             if (!"ROUTE".equals(response.path("result").asText())) { nonRouted++; continue; }
-            ZonedDateTime at = decisionTime(request, response, decisionId);
+            // 决策时间：优先请求里的 at（可能为空），其次台账记录的 decisionTime（服务端实际使用的时间）
+            String text = request.path("at").asText(null);
+            if (text == null || text.isBlank()) text = root.path("decisionTime").asText(null);
+            if (text == null || text.isBlank()) { undated++; continue; }   // 旧记录：未给 at 也没记录实际决策时间，无法归月
+            ZonedDateTime at = decisionTime(text, decisionId);
             String provider = response.path("route").path("providerCode").asText(null);
             if (provider == null || provider.isBlank())
                 throw new IllegalStateException("MTD 读取失败：决策记录 " + decisionId + " 结果为 ROUTE 但没有选定合作方");
@@ -160,7 +173,7 @@ public class CommercialMtdService {
             byProvider.computeIfAbsent(e.provider(), x -> new TreeMap<>())
                     .computeIfAbsent(monthKey(e.at()), x -> new ArrayList<>()).add(new Entry(e.key(), e.at(), amount, e.provider()));
         }
-        return new Snapshot(snapshotView(byProvider), decisionTime, all.size(), routed, all.size() - latest.size() - nonRouted);
+        return new Snapshot(snapshotView(byProvider), decisionTime, all.size(), routed, all.size() - latest.size() - nonRouted, undated);
     }
 
     /** 只读视图：内层清单复制为不可变。 */
@@ -174,11 +187,7 @@ public class CommercialMtdService {
         return out;
     }
 
-    private static ZonedDateTime decisionTime(JsonNode request, JsonNode response, String decisionId) {
-        String text = request.path("at").asText(null);
-        if (text == null || text.isBlank()) text = response.path("now").asText(null);
-        if (text == null || text.isBlank())
-            throw new IllegalStateException("MTD 读取失败：决策记录 " + decisionId + " 没有决策时间");
+    private static ZonedDateTime decisionTime(String text, String decisionId) {
         try {
             return ZonedDateTime.parse(text).withZoneSameInstant(HKT);
         } catch (RuntimeException ex) {

@@ -280,12 +280,14 @@ public class RoutingService {
     public Result simulate(Request req) {
         ConfigView cv = config();
         String id = UUID.randomUUID().toString();
+        // 实际决策时间：请求给了 at 就用它，否则取当前香港时间；写进台账，之后的 MTD 统计（C9）按它归月
+        ZonedDateTime decisionTime = req == null || req.at() == null ? ZonedDateTime.now(HK) : req.at().withZoneSameInstant(HK);
         List<String> errors = validateRequest(req, cv.config());
         Result result;
         if (!errors.isEmpty())
             result = new Result(id, req == null ? null : req.paymentId(), "REFER", "INVALID_REQUEST", null, List.of(), List.of(), null, cv.revision(), true, true, errors, null, null);
         else result = evaluate(req, cv, id);
-        docs.save(new RoutingDocument("DECISION-" + id, cv.revision(), encode(Map.of("request", req == null ? Map.of() : req, "response", result))));
+        docs.save(new RoutingDocument("DECISION-" + id, cv.revision(), encode(Map.of("request", req == null ? Map.of() : req, "response", result, "decisionTime", decisionTime))));
         return result;
     }
 

@@ -380,6 +380,30 @@ class C9ScoreRuleTest {
     }
 
     @Test
+    void blankAtFallsBackToRecordedDecisionTimeAndUndatedLegacyRecordsAreReported() {
+        var cfg = cfg(List.of(new Agreement(A, "AMOUNT", new BigDecimal("1000"))));
+        // 请求 at 为空：用台账记录的 decisionTime（服务端实际使用的时间）归月
+        ObjectNode root = json.createObjectNode();
+        root.putObject("request").put("paymentId", "no-at").put("at", "").put("amount", 100).put("currency", "USD");
+        ObjectNode response = root.putObject("response");
+        response.put("decisionId", "c9t-noat").put("result", "ROUTE").put("amountUsd", 100);
+        response.putObject("route").put("providerCode", A);
+        root.put("decisionTime", jul(10).toString());
+        docs.save(new RoutingDocument("DECISION-c9t-noat", 0, root.toString()));
+        // 旧记录：at 与 decisionTime 都没有 → 无法归月，不计入，但在来源说明里注明
+        ObjectNode legacy = ((ObjectNode) root.deepCopy());
+        ((ObjectNode) legacy.get("request")).put("paymentId", "legacy");
+        legacy.remove("decisionTime");
+        docs.save(new RoutingDocument("DECISION-c9t-legacy", 0, legacy.toString()));
+        var snapshot = mtd.snapshot(jul(16));
+        assertThat(snapshot.undated()).isEqualTo(1);
+        var p = progress(cfg, A, jul(16));
+        assertThat(p.mtdActual()).isEqualByComparingTo("100");
+        assertThat(p.mtdSource()).contains("1 笔").contains("另有 1 条旧决策记录没有决策时间");
+        assertThat(mtd.snapshot(jul(16)).monthToDate(B, "2031-07", jul(16)).source()).contains("真实为 0").contains("另有 1 条");
+    }
+
+    @Test
     void reroutedPaymentMovesToLatestProvider() {
         var cfg = cfg(List.of(new Agreement(A, "AMOUNT", new BigDecimal("1000")), new Agreement(B, "AMOUNT", new BigDecimal("1000"))));
         String p1 = "shared";
@@ -697,6 +721,8 @@ class C9ScoreRuleTest {
         var at2 = ZonedDateTime.parse("2026-11-20T11:00:00+08:00");
         var first = routing.simulate(json.convertValue(request("C9-LEDGER-1", "2026-11-20T10:00:00+08:00"), RoutingService.Request.class));
         assertThat(first.result()).isEqualTo("ROUTE");
+        // 请求给了 at：台账记录的 decisionTime 与之一致
+        assertThat(((com.fasterxml.jackson.databind.JsonNode) routing.decision(first.decisionId())).path("decisionTime").asText()).startsWith("2026-11-20T10:00");
         String routed = first.route().providerCode;
         var before = mtd.snapshot(at2).monthToDate(routed, "2026-11", at2);
         var second = routing.simulate(json.convertValue(request("C9-LEDGER-2", "2026-11-20T11:00:00+08:00"), RoutingService.Request.class));
