@@ -5,6 +5,8 @@ import com.hsg.relay.c2.C2Service;
 import com.hsg.relay.domain.*;
 import com.hsg.relay.repo.*;
 import com.hsg.relay.service.C1Service;
+import com.hsg.relay.nostro.C4DecisionService;
+import com.hsg.relay.nostro.NostroPositionService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,10 +33,13 @@ public class RoutingService {
     private final C5ScoreService c5Scoring;
     private final RouteRankingService ranking;
     private final com.hsg.relay.service.CheckSwitchService checkSwitches;
+    private final C4DecisionService c4Decision;
+    private final NostroPositionService nostroPositions;
 
     public RoutingService(RoutingDocumentRepository d, ObjectMapper j, ProviderRepository p, ClientProfileRepository cl, RuleAuditRepository a, C1Service c1, C2Service c2, C3ConditionService c3Conditions,
                           C5ScoreService c5Scoring, RouteRankingService ranking,
-                          com.hsg.relay.service.CheckSwitchService checkSwitches) {
+                          com.hsg.relay.service.CheckSwitchService checkSwitches,
+                          C4DecisionService c4Decision, NostroPositionService nostroPositions) {
         docs = d;
         json = j;
         providers = p;
@@ -46,6 +51,8 @@ public class RoutingService {
         this.c5Scoring = c5Scoring;
         this.ranking = ranking;
         this.checkSwitches = checkSwitches;
+        this.c4Decision = c4Decision;
+        this.nostroPositions = nostroPositions;
     }
 
     public record ConfigView(long revision, RoutingConfig config) {
@@ -59,7 +66,8 @@ public class RoutingService {
                           String purpose,
                           List<String> directorUboNationalities, String paymentType, String clientSegment,
                           @com.fasterxml.jackson.annotation.JsonAlias("requested_value_date") LocalDate requestedValueDate,
-                          ZonedDateTime at, List<String> includeProviders) {
+                          ZonedDateTime at, List<String> includeProviders,
+                          String nostroAccountId, BigDecimal requiredNostroAmount) {
     }
 
     public record Check(String code, boolean passed, List<String> reasons, Object detail) {
@@ -282,6 +290,8 @@ public class RoutingService {
         ZonedDateTime now = r.at() == null ? ZonedDateTime.now(HK) : r.at().withZoneSameInstant(HK);
         BigDecimal amountHkd = r.amount().multiply(rate(cfg, r.paymentCurrency()), MC), usd = amountHkd.divide(rate(cfg, "USD"), MC);
         boolean fx = !r.debitCurrency().equals(r.paymentCurrency());
+        // Freeze the balance view once per decision; every candidate sees this same snapshot version.
+        var frozenNostro = nostroPositions.decisionSnapshots();
         List<Candidate> all = new ArrayList<>();
         var txn = new C8Calculator.Txn(r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment());
         for (Provider p : providers.findAll()) {
@@ -311,10 +321,11 @@ public class RoutingService {
                 Reach reach = c3Row == null ? null : c3Row.reach();
                 check(c, "C3", !checkSwitches.enabled("C3") || reach != null ? List.of() : List.of("NO_REACH"),
                         checkSwitches.enabled("C3") ? reach : "SKIPPED：C3 校验开关已关闭；仍查找覆盖行供 C5/C6 使用");
-                if (checkSwitches.enabled("C4")) {
-                    var c4 = C4Calculator.check(p.code, p.fundingCheckEnabled, venue, r.paymentCurrency(), r.debitCurrency(), r.amount(), cfg.hkdRates(), cfg.balances());
-                    check(c, "C4", c4.reasons(), c4);
-                } else check(c, "C4", List.of(), "SKIPPED：C4 校验开关已关闭");
+                BigDecimal requiredNostro = r.requiredNostroAmount();
+                if (requiredNostro == null && r.debitCurrency().equals(r.paymentCurrency())) requiredNostro = r.amount();
+                var c4 = c4Decision.check(p, r.nostroAccountId(), r.debitCurrency(), requiredNostro,
+                        frozenNostro, cfg.balances(), now.toOffsetDateTime());
+                check(c, "C4", c4.reasonCode() == null ? List.of() : List.of(c4.reasonCode()), c4);
                 if (checkSwitches.enabled("C6")) {
                     var c6 = reach == null ? null : C6Calculator.check(reach, usd, cfg.todayUsd().getOrDefault(p.code, BigDecimal.ZERO));
                     check(c, "C6", reach == null ? List.of() : c6.reasons(), reach == null ? "无覆盖行，限额不适用" : c6);
@@ -380,7 +391,12 @@ public class RoutingService {
             else if (!all.isEmpty() && all.stream().allMatch(c -> c.checks.stream().anyMatch(x -> Set.of("C1", "C2").contains(x.code()) && !x.passed())))
                 reason = "NO_PROVIDER_ACCEPTS";
             else if (all.stream().anyMatch(c -> only(c).equals(List.of("C10")))) reason = "FX_WINDOW_CLOSED";
-            else if (all.stream().anyMatch(c -> only(c).equals(List.of("C4")))) reason = "FUNDING_SHORTFALL";
+            else if (all.stream().anyMatch(c -> only(c).equals(List.of("C4")))) {
+                reason = all.stream().filter(c -> only(c).equals(List.of("C4")))
+                        .map(c -> c.checks.stream().filter(x -> x.code().equals("C4")).findFirst().orElseThrow())
+                        .map(x -> ((C4DecisionService.Decision)x.detail()).reasonCode())
+                        .filter(Objects::nonNull).findFirst().orElse("C4_DATA_ERROR");
+            }
             else reason = "NO_ROUTE";
         }
         ZonedDateTime next = "FX_WINDOW_CLOSED".equals(reason) ? all.stream().filter(c -> only(c).equals(List.of("C10"))).map(c -> c.nextFxWindow).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null) : null;

@@ -12,9 +12,16 @@ import java.util.Map;
 public record ScoreResult(String ruleCode, String status, Integer score, String matchedGroupCode, Integer ruleVersion,
                           List<GroupOutcome> groups, String message, Map<String, Object> details) {
 
-    /** 每个评分组的判断结果（按优先级顺序）：matched 为 true 的是命中组；命中之后的组不再判断（note 说明）。 */
+    /**
+     * 每个评分组的判断结果（按优先级顺序）：matched 为 true 的是命中组；命中之后的组不在清单里。
+     * applicable = false 表示当前候选的合作方不在该组的适用范围内：评分组被跳过（NOT_APPLICABLE，matched 为 null），条件没有判断。
+     */
     public record GroupOutcome(String groupCode, String name, int priority, Integer score, Boolean matched,
-                               String expression, String note) {
+                               String expression, String note, String providerScope, List<String> providerCodes, boolean applicable) {
+        /** 改造前的形态：没有适用合作方信息，视为适用。 */
+        public GroupOutcome(String groupCode, String name, int priority, Integer score, Boolean matched, String expression, String note) {
+            this(groupCode, name, priority, score, matched, expression, note, ScoreRule.SCOPE_ALL, List.of(), true);
+        }
     }
 
     public boolean scored() {

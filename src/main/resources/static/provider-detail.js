@@ -238,7 +238,19 @@ function renderBalances(data) {
     const funding = data.fundingSwitches.find(item => item.code === code);
     $('balancesView').innerHTML = `<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 往来账余额与占用</h2><div class="muted">配置版本 ${data.revision} · 资金校验开关 ${funding?.fundingCheckEnabled ? 'ON' : 'OFF'}（基础信息中维护）</div></div><button type="button" class="btn" data-balance-new>＋ 新增余额行</button></div>`
       + `<div class="tablewrap"><table><thead><tr><th>币种</th><th>账户余额</th><th>未记账占用</th><th>可用头寸</th><th>操作</th></tr></thead><tbody>${rows.map(row => {const b=row.balance, available=Number(b.balance)-Number(b.reserved);return `<tr><td>${esc(b.currency)}</td><td>${esc(balanceMoney(b.balance))}</td><td>${esc(balanceMoney(b.reserved))}</td><td>${esc(balanceMoney(available))}</td><td><button type="button" class="btn secondary tiny" data-balance-edit="${row.index}">编辑</button> <button type="button" class="btn secondary tiny" data-balance-delete="${row.index}">删除</button></td></tr>`;}).join('')||'<tr><td colspan="5">该合作方暂无往来账余额行。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">同一合作方、同一币种仅一行。可用头寸＝账户余额 − 未记账占用；保存后下一次路由试算立即生效。</div><div id="balancePageGood" class="good" role="status">${esc(balanceGood)}</div><div id="balancePageError" class="err" role="alert"></div><div id="balanceFormPanel"></div>`;
+      + `<div class="notice">上表为历史人工维护数据；自动同步快照独立保存。BOOKED 余额扣除未记账占用，AVAILABLE 口径不重复扣减。</div>`
+      + `<div class="panel" style="margin-top:16px;background:#f8fbff"><h2>头寸同步配置</h2>
+        <form id="nostroSyncConfigForm" class="layout3">
+          <div class="field"><label>自动同步</label><select name="syncEnabled"><option value="true"${data.nostro.config.syncEnabled?' selected':''}>开启</option><option value="false"${!data.nostro.config.syncEnabled?' selected':''}>关闭</option></select></div>
+          <div class="field"><label>同步方式</label><select name="syncMode">${['API','SFTP','MANUAL'].map(v=>`<option value="${v}"${data.nostro.config.syncMode===v?' selected':''}>${v}</option>`).join('')}</select></div>
+          <div class="field"><label>适配器编码</label><input name="adapterCode" value="${esc(data.nostro.config.adapterCode||'')}" placeholder="已注册的适配器编码"></div>
+          <div class="field"><label>同步周期（秒）</label><input name="syncIntervalSeconds" type="number" min="10" value="${esc(data.nostro.config.syncIntervalSeconds)}"></div>
+          <div class="field"><label>最大余额年龄（秒）</label><input name="maxSnapshotAgeSeconds" type="number" min="1" value="${esc(data.nostro.config.maxSnapshotAgeSeconds)}"></div>
+          <div class="field"><label>超时（秒）</label><input name="timeoutSeconds" type="number" min="1" max="120" value="${esc(data.nostro.config.timeoutSeconds)}"></div>
+          <div class="actions"><button class="btn" type="submit">保存配置</button><button class="btn secondary" type="button" data-nostro-sync>立即同步</button></div>
+        </form><div class="muted">最近同步：${esc(data.nostro.config.lastSyncAt||'从未')} · ${esc(data.nostro.config.lastSyncStatus||'NEVER')} · ${esc(data.nostro.config.lastSyncError||'无错误')}。DEMO_ROUTING_CONFIG 仅供演示，正式环境须接入真实适配器。</div>
+        <div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>账户</th><th>币种</th><th>余额</th><th>口径</th><th>银行余额时间</th><th>本地同步时间</th><th>来源 / 状态</th></tr></thead><tbody>${data.nostro.snapshots.map(s=>`<tr><td>${esc(s.nostroAccountId)}</td><td>${esc(s.currency)}</td><td>${esc(balanceMoney(s.accountBalance))}</td><td>${esc(s.balanceType)}</td><td>${esc(s.balanceAsOf)}</td><td>${esc(s.syncedAt)}</td><td>${esc(s.sourceMode)} / ${esc(s.syncStatus)}</td></tr>`).join('')||'<tr><td colspan="7">暂无快照</td></tr>'}</tbody></table></div></div>`
+      + `<div id="balancePageGood" class="good" role="status">${esc(balanceGood)}</div><div id="balancePageError" class="err" role="alert"></div><div id="balanceFormPanel"></div>`;
     prepareTabEditor('balancesView', 'balanceFormPanel', '往来账余额与占用');
 }
 function renderBalanceForm(row = null) {
@@ -527,7 +539,7 @@ async function deleteAgreementMtd() {
 const LOAD = {
     appetites: () => api(`/appetites?providerCode=${encodeURIComponent(code)}`),
     usage: async () => { const [rows, rules] = await Promise.all([api('/usage'), api(`/appetites?providerCode=${encodeURIComponent(code)}`)]); return {rows: rows.filter(x => x.providerCode === code), rules}; },
-    balances: () => api('/c4/balances'),
+    balances: async () => { const [listing,nostro]=await Promise.all([api('/c4/balances'),api(`/nostro/${encodeURIComponent(code)}`)]);return {...listing,nostro}; },
     reaches: () => api('/c3/reaches'),
     limits: () => api('/c6/limits'),
     fees: () => api('/c7/fees'),
@@ -732,6 +744,12 @@ $('restrictionModal').addEventListener('submit', async e => {
     } catch (errorValue) { error.textContent = errorValue.message; save.disabled = false; }
 });
 $('balancesView').addEventListener('click', async e => {
+    if (e.target.closest('[data-nostro-sync]')) {
+        const button=e.target.closest('[data-nostro-sync]');button.disabled=true;
+        try { const log=await api(`/nostro/${encodeURIComponent(code)}/sync`,{method:'POST'});balanceGood=log.status==='SUCCESS'?`同步成功，更新 ${log.rowCount} 行。`:`同步失败：${log.error}`;await activate('balances',true); }
+        catch(error){$('balancePageError').textContent=error.message;button.disabled=false;}
+        return;
+    }
     if (e.target.closest('[data-balance-cancel]')) { closeTabEditor('balanceFormPanel'); return; }
     if (e.target.closest('[data-balance-new]')) { renderBalanceForm(); return; }
     const edit=e.target.closest('[data-balance-edit]');
@@ -745,6 +763,11 @@ $('balancesView').addEventListener('click', async e => {
     catch(error){$('balancePageError').textContent=error.message;remove.disabled=false;}
 });
 $('balancesView').addEventListener('submit', async e => {
+    if (e.target.id==='nostroSyncConfigForm') {
+        e.preventDefault();const form=e.target,v=Object.fromEntries(new FormData(form).entries());
+        try {await api(`/nostro/${encodeURIComponent(code)}/config`,{method:'PUT',body:JSON.stringify({syncEnabled:v.syncEnabled==='true',syncMode:v.syncMode,adapterCode:v.adapterCode||null,syncIntervalSeconds:Number(v.syncIntervalSeconds),maxSnapshotAgeSeconds:Number(v.maxSnapshotAgeSeconds),timeoutSeconds:Number(v.timeoutSeconds)})});balanceGood='头寸同步配置已保存';await activate('balances',true);}
+        catch(error){$('balancePageError').textContent=error.message;}return;
+    }
     if(e.target.id!=='providerBalanceForm')return;
     e.preventDefault();
     const form=e.target, values=Object.fromEntries(new FormData(form).entries()), error=$('balanceFormError');

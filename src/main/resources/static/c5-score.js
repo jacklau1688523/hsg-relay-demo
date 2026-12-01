@@ -1,7 +1,8 @@
 'use strict';
 // C5 速度评分规则页签：左侧评分组（草稿）编辑、校验、保存草稿、发布；右侧模拟试算与结果。历史版本回放、审计在各自的页签。
 // 页面只编辑「草稿」；已发布版本不可修改。分数和条件是否合法以服务端校验为准。
-const score = {view: null, fields: [], catalog: {functions: [], paths: []}, entries: [], seq: 0, publishers: [], dirty: false, busy: false};
+// providers：合作方管理接口返回的全部合作方（评分组「适用合作方」的候选清单；含未上线的合作方）
+const score = {view: null, fields: [], catalog: {functions: [], paths: []}, entries: [], seq: 0, publishers: [], dirty: false, busy: false, providers: []};
 // 试算结果的状态。表单和结果在 DOM 里各只有一份，这里只记录「当前显示的结果是按什么算出来的」：
 //   key     结果对应的「试算输入 + 评分规则」指纹；之后输入或草稿有改动，指纹对不上即为过期（需要重新试算）
 //   replay  这份结果是不是历史版本回放（回放只看试算输入，不看草稿）；version = 回放的版本号
@@ -25,11 +26,65 @@ function scoreRuleJson() {
             return {
                 groupCode: String(g.groupCode || '').trim(), name: String(g.name || '').trim(), priority: index + 1,
                 condition: entry.editor ? entry.editor.get() : g.condition,
-                result: {type: 'SCORE', score: Number(g.result.score)}, enabled: g.enabled !== false
+                result: {type: 'SCORE', score: Number(g.result.score)}, enabled: g.enabled !== false,
+                // 适用合作方：ALL 不维护清单（提交空数组）；SELECTED 提交勾选的合作方编码
+                providerScope: g.providerScope === 'SELECTED' ? 'SELECTED' : 'ALL',
+                providerCodes: g.providerScope === 'SELECTED' ? scoreProviderCodes(g) : []
             };
         })
     };
 }
+// ---------- 适用合作方 ----------
+// 评分组里勾选的合作方编码：去掉空白、去重，保持勾选顺序
+function scoreProviderCodes(g) {
+    return [...new Set((Array.isArray(g.providerCodes) ? g.providerCodes : []).map(c => String(c || '').trim()).filter(Boolean))];
+}
+const scoreProviderName = code => {const p = score.providers.find(x => x.code === code); return p ? p.name : '';};
+// 旧配置没有 providerScope：按全部合作方处理（与服务端一致）
+const scoreScopeOf = g => g.providerScope === 'SELECTED' ? 'SELECTED' : 'ALL';
+// 评分组卡片上的「适用合作方」区块：全部合作方 / 指定合作方（复选框清单样式同 C2 监管能力标签）；每个评分组独立维护
+function scoreProviderBlock(entry) {
+    const g = entry.data, selected = scoreScopeOf(g) === 'SELECTED', codes = scoreProviderCodes(g), name = `pscope-${entry.key}`;
+    return `<div class="pscope-title">适用合作方</div>
+    <div class="pscope-modes">
+        <label class="gcheck"><input type="radio" name="${name}" data-g="providerScope" value="ALL" ${selected ? '' : 'checked'}> 全部合作方</label>
+        <label class="gcheck"><input type="radio" name="${name}" data-g="providerScope" value="SELECTED" ${selected ? 'checked' : ''}> 指定合作方</label>
+    </div>
+    ${selected ? `<div class="pscope-tools"><input type="search" data-pscope-search placeholder="搜索合作方编码或名称" value="${esc(entry.providerSearch || '')}" aria-label="搜索合作方">
+        <span class="muted" data-pscope-count></span>
+        <button type="button" class="btn secondary tiny" data-pscope-act="all">全选</button>
+        <button type="button" class="btn secondary tiny" data-pscope-act="none">清空</button></div>
+    <div class="tag-grid" data-pscope-list></div>
+    <div class="muted" data-pscope-note></div>` : '<div class="muted">全部合作方都适用：评分时直接判断条件。</div>'}`;
+}
+// 复选框清单：合作方按接口顺序；草稿 / 历史版本里有、但合作方管理里已删除的编码单独列在最后并标明「已删除」（编码保留，可取消勾选）
+function scoreProviderList(entry) {
+    const codes = scoreProviderCodes(entry.data), search = String(entry.providerSearch || '').trim().toLowerCase();
+    const known = score.providers.filter(p => !search || p.code.toLowerCase().includes(search) || String(p.name || '').toLowerCase().includes(search));
+    const stale = codes.filter(c => !score.providers.some(p => p.code === c));
+    const item = (code, label, note) => `<label class="tagcheck${note ? ' stale' : ''}" ${note ? `title="${esc(note)}"` : ''}><input type="checkbox" data-provider="${esc(code)}" ${codes.includes(code) ? 'checked' : ''}>${label}</label>`;
+    const label = p => `${esc(p.code)} · ${esc(p.name)}${p.status && p.status !== 'LIVE' ? ` <span class="badge pending">${esc(p.status)}</span>` : ''}`;
+    const box = entry.el.querySelector('[data-pscope-list]');
+    if (!box) return;
+    box.innerHTML = known.map(p => item(p.code, label(p))).join('') + stale.map(c => item(c, `${esc(c)} <span class="badge warn">已删除</span>`, '该合作方已不在合作方管理里；编码保留在草稿 / 历史版本中，发布前请取消勾选或重新选择')).join('')
+        || '<span class="muted">没有匹配的合作方</span>';
+    const count = entry.el.querySelector('[data-pscope-count]');
+    if (count) count.textContent = `已选 ${codes.length} / ${score.providers.length}`;
+    const note = entry.el.querySelector('[data-pscope-note]');
+    if (note) {
+        const missing = codes.filter(c => !score.providers.some(p => p.code === c));
+        note.textContent = !codes.length ? '指定合作方至少选择一个；不勾选任何合作方不能保存、校验和发布。'
+            : missing.length ? `已删除的合作方：${missing.join('、')}。编码保留在配置里；发布前请取消勾选，否则校验不通过。` : '';
+    }
+}
+function scoreRenderProviderBlock(entry) {
+    const box = entry.el.querySelector('[data-pscope]');
+    box.innerHTML = scoreProviderBlock(entry);
+    if (scoreScopeOf(entry.data) === 'SELECTED') scoreProviderList(entry);
+}
+// 历史版本 / 已发布表格用的文本
+const scoreProviderText = g => g.providerScope === 'SELECTED' ? ((g.providerCodes || []).join('、') || '（未选择）') : '全部合作方';
+
 // 页面与「已保存的草稿」是否有差别（同一套整理规则：按优先级排序、不带 version、只比较业务字段）
 function canonical(value) {
     if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
@@ -88,9 +143,11 @@ function scoreCard(entry, index) {
         <div class="gtools">
             <button type="button" class="btn secondary tiny" data-card="up" ${index === 0 ? 'disabled' : ''} aria-label="上移">↑</button>
             <button type="button" class="btn secondary tiny" data-card="down" ${index === score.entries.length - 1 ? 'disabled' : ''} aria-label="下移">↓</button>
+            <button type="button" class="btn secondary tiny" data-card="copy" title="复制评分组：条件、分数和适用合作方一并复制到新评分组">复制</button>
             <button type="button" class="btn secondary tiny" data-card="remove">删除</button>
         </div>
     </div>
+    <div class="pscope" data-pscope></div>
     <div class="cond"></div>
     <div class="muted">可读条件：<span data-summary="1"></span></div>
 </div>`;
@@ -104,7 +161,9 @@ function scoreRenderGroups() {
     $('scoreGroups').innerHTML = score.entries.map(scoreCard).join('') || '<div class="notice warn">草稿里没有评分组。发布前至少需要一个已启用的评分组，否则所有候选都得不到分数。</div>';
     score.entries.forEach((entry, index) => {
         entry.el = $('scoreGroups').children[index];
+        entry.providerSearch = '';
         entry.setTag = () => scoreSetTag(entry);
+        scoreRenderProviderBlock(entry);
         entry.editor = createConditionEditor({
             container: entry.el.querySelector('.cond'), ruleCode: 'C5', fields: score.fields, catalog: score.catalog,
             onChange: () => {
@@ -127,9 +186,9 @@ function scoreRenderState() {
     const p = v.published;
     $('scoreMeta').textContent = `${v.ruleType} · 首个命中 FIRST_MATCH`;
     $('scoreEffective').textContent = p ? `v${p.version} · 生效自 ${esc(p.effectiveFrom ? p.effectiveFrom.replace('T', ' ') : '—')}${v.publishedAhead ? '（尚未到生效时间）' : ''}` : '尚无已发布版本';
-    const rows = (rule, draft) => (rule.groups || []).map(g => `<tr class="${g.enabled === false ? 'muted' : ''}"><td class="num">${g.priority}</td><td><strong>${esc(g.name)}</strong><br><span class="muted">${esc(g.groupCode)}</span></td><td>${esc(scoreText(g.condition))}</td><td class="num">${g.result ? g.result.score : '—'}</td><td>${g.enabled === false ? '停用' : '启用'}</td></tr>`).join('');
-    $('scorePublished').innerHTML = p ? `<div class="tablewrap"><table><thead><tr><th>优先级</th><th>评分组</th><th>条件</th><th>分数</th><th>状态</th></tr></thead><tbody>${rows(p.rule)}</tbody></table></div>` : '<div class="notice">还没有已发布的评分规则：C5 对所有候选都标记为「评分规则未发布」，不给分，也不剔除候选。</div>';
-    $('scoreHistory').innerHTML = (v.history || []).map(h => `<tr><td>v${h.version}</td><td>${esc(h.effectiveFrom ? h.effectiveFrom.replace('T', ' ') : '—')}</td><td>${esc(h.publishedAt ? h.publishedAt.replace('T', ' ') : '—')}<br>${esc(h.publishedBy || '—')}</td><td>${(h.groups || []).map(g => `${esc(g.name)} <b>${g.score}</b>分${g.enabled ? '' : '（停用）'}`).join('<br>')}</td><td>${esc(h.note || '—')}</td><td><button type="button" class="btn secondary tiny" data-replay="${h.version}">用此版本回放</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">暂无历史版本</td></tr>';
+    const rows = (rule, draft) => (rule.groups || []).map(g => `<tr class="${g.enabled === false ? 'muted' : ''}"><td class="num">${g.priority}</td><td><strong>${esc(g.name)}</strong><br><span class="muted">${esc(g.groupCode)}</span></td><td>${esc(scoreText(g.condition))}</td><td class="num">${g.result ? g.result.score : '—'}</td><td>${esc(scoreProviderText(g))}</td><td>${g.enabled === false ? '停用' : '启用'}</td></tr>`).join('');
+    $('scorePublished').innerHTML = p ? `<div class="tablewrap"><table><thead><tr><th>优先级</th><th>评分组</th><th>条件</th><th>分数</th><th>适用合作方</th><th>状态</th></tr></thead><tbody>${rows(p.rule)}</tbody></table></div>` : '<div class="notice">还没有已发布的评分规则：C5 对所有候选都标记为「评分规则未发布」，不给分，也不剔除候选。</div>';
+    $('scoreHistory').innerHTML = (v.history || []).map(h => `<tr><td>v${h.version}</td><td>${esc(h.effectiveFrom ? h.effectiveFrom.replace('T', ' ') : '—')}</td><td>${esc(h.publishedAt ? h.publishedAt.replace('T', ' ') : '—')}<br>${esc(h.publishedBy || '—')}</td><td>${(h.groups || []).map(g => `${esc(g.name)} <b>${g.score}</b>分${g.enabled ? '' : '（停用）'}<br><span class="muted">合作方：${esc(g.providerScope === 'SELECTED' ? (g.providerCodes || []).join('、') : '全部')}</span>`).join('<br>')}</td><td>${esc(h.note || '—')}</td><td><button type="button" class="btn secondary tiny" data-replay="${h.version}">用此版本回放</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">暂无历史版本</td></tr>';
 }
 // 只读展示用的条件文本（不依赖编辑器）
 function scoreText(node) {
@@ -168,6 +227,12 @@ function scorePageErrors() {
         if (g.result.score === '' || g.result.score === null || !Number.isInteger(value) || value < range.min || value > range.max)
             errors.push(`${label}：分数必须是 ${range.min}–${range.max} 的整数`);
         if (entry.editor && !entry.editor.isValid()) errors.push(`${label}：条件里有未选择的字段、已停用的函数或未填写的必填参数`);
+        if (scoreScopeOf(g) === 'SELECTED') {
+            const codes = scoreProviderCodes(g);
+            if (!codes.length) errors.push(`${label}：适用合作方选择了「指定合作方」，至少选择一个合作方`);
+            const missing = codes.filter(c => !score.providers.some(p => p.code === c));
+            if (missing.length) errors.push(`${label}：适用合作方里有已删除的合作方 ${missing.join('、')}，请取消勾选或重新选择`);
+        }
     });
     return errors;
 }
@@ -203,11 +268,25 @@ $('scoreAdd').onclick = () => {
     let n = score.entries.length + 1, code = `C5-GROUP-${n}`;
     const taken = new Set(score.entries.map(e => e.data.groupCode));
     while (taken.has(code)) code = `C5-GROUP-${++n}`;
-    score.entries.push({key: ++score.seq, data: {groupCode: code, name: '新评分组', priority: score.entries.length + 1, condition: null, result: {type: 'SCORE', score: 50}, enabled: true}});
+    // 新增评分组默认适用全部合作方，与改造前的行为一致
+    score.entries.push({key: ++score.seq, data: {groupCode: code, name: '新评分组', priority: score.entries.length + 1, condition: null, result: {type: 'SCORE', score: 50}, enabled: true, providerScope: 'ALL', providerCodes: []}});
     scoreRenderGroups();
     $('scoreGroups').children[score.entries.length - 1].scrollIntoView({block: 'center', behavior: 'smooth'});
 };
 $('scoreGroups').addEventListener('click', event => {
+    // 适用合作方的「全选 / 清空」：全选只选当前搜索结果里的合作方，清空去掉全部勾选（之后由页面检查提示至少选一个）
+    const scopeButton = event.target.closest('[data-pscope-act]');
+    if (scopeButton) {
+        const entry = score.entries.find(e => e.el && e.el.contains(scopeButton));
+        if (!entry) return;
+        if (scopeButton.dataset.pscopeAct === 'all') {
+            const search = String(entry.providerSearch || '').trim().toLowerCase();
+            entry.data.providerCodes = [...new Set([...scoreProviderCodes(entry.data), ...score.providers.filter(p => !search || p.code.toLowerCase().includes(search) || String(p.name || '').toLowerCase().includes(search)).map(p => p.code)])];
+        } else entry.data.providerCodes = [];
+        scoreProviderList(entry);
+        scoreMarkDirty();
+        return;
+    }
     // 只处理卡片自己的按钮（data-card）；条件编辑器内部的按钮用 data-act，由编辑器自己处理，这里不碰
     const button = event.target.closest('[data-card]');
     if (!button) return;
@@ -218,6 +297,15 @@ $('scoreGroups').addEventListener('click', event => {
         const name = score.entries[index].data.name;
         if (!confirm(`从草稿删除评分组「${name}」？\n只影响草稿；已发布版本不变。`)) return;
         score.entries.splice(index, 1);
+    } else if (act === 'copy') {
+        // 复制评分组：条件、分数、启用状态和适用合作方一并复制；编码另起一个（编码唯一），名称加「（副本）」
+        const source = score.entries[index].data, copy = JSON.parse(JSON.stringify(source));
+        const taken = new Set(score.entries.map(e => e.data.groupCode));
+        let n = 1, base = String(source.groupCode || '').slice(0, 56);
+        while (taken.has(`${base}-COPY${n > 1 ? n : ''}`)) n++;
+        copy.groupCode = `${base}-COPY${n > 1 ? n : ''}`.slice(0, 64);
+        copy.name = `${source.name}（副本）`.slice(0, 80);
+        score.entries.splice(index + 1, 0, {key: ++score.seq, data: copy, providerSearch: ''});
     } else if (act === 'up' && index > 0) score.entries.splice(index - 1, 0, score.entries.splice(index, 1)[0]);
     else if (act === 'down' && index < score.entries.length - 1) score.entries.splice(index + 1, 0, score.entries.splice(index, 1)[0]);
     else return;
@@ -225,14 +313,29 @@ $('scoreGroups').addEventListener('click', event => {
 });
 // 评分组卡片上的输入（编码 / 名称 / 分数 / 启用）：只更新数据不重绘，输入框不会失焦
 const scoreEdit = event => {
-    const control = event.target.closest('[data-g]');
+    // 适用合作方的复选框 / 搜索框没有 data-g，用 data-provider / data-pscope-search 识别，统一按 data-g 处理
+    const control = event.target.closest('[data-g], [data-provider], [data-pscope-search]');
     if (!control) return;
     const entry = score.entries.find(e => String(e.key) === event.target.closest('[data-key]').dataset.key);
     if (!entry) return;
+    if (!control.dataset.g) control.dataset.g = control.hasAttribute('data-provider') ? 'provider' : control.hasAttribute('data-pscope-search') ? 'providerSearch' : '';
     const key = control.dataset.g;
+    if (!key) return;
     if (key === 'enabled') entry.data.enabled = control.checked;
     else if (key === 'score') entry.data.result.score = control.value === '' ? '' : Number(control.value);
-    else entry.data[key] = control.value;
+    else if (key === 'providerScope') {
+        // 全部 / 指定：切换模式时保留已勾选的合作方（切回全部后清单不提交），只重绘本卡片的适用合作方区块
+        entry.data.providerScope = control.value;
+        entry.providerSearch = '';
+        scoreRenderProviderBlock(entry);
+    } else if (key === 'provider') {
+        const codes = scoreProviderCodes(entry.data), code = control.dataset.provider;
+        entry.data.providerCodes = control.checked ? [...codes, code] : codes.filter(c => c !== code);
+        scoreProviderList(entry);
+    } else if (key === 'providerSearch') {
+        entry.providerSearch = control.value;
+        scoreProviderList(entry);     // 只重绘清单，搜索框不失焦
+    } else entry.data[key] = control.value;
     entry.el.classList.toggle('off', entry.data.enabled === false);
     entry.setTag();
     scoreMarkDirty();
@@ -351,6 +454,7 @@ async function c5ScoreInit(view, providers, currencies) {
     $('scoreSimProvider').value = $('simProvider').value || 'PROV-T1';
     $('scoreSimCurrency').innerHTML = currencies.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
     $('scoreSimCurrency').value = $('simCurrency').value || 'USD';
+    score.providers = (providers || []).slice();
     try {score.fields = await api('/field-metadata');} catch (error) {$('scoreGroups').innerHTML = `<div class="err">字段元数据读取失败：${esc(error.message)}</div>`;}
     // 函数目录：函数库里没有可用于 C5 的函数时为空，条件编辑器只能加字段条件（函数节点入口会给提示）
     try {score.catalog = await api('/function-metadata/available?ruleCode=C5');} catch (error) {score.catalog = {functions: [], paths: []};}

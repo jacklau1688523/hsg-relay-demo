@@ -15,7 +15,7 @@ import java.util.*;
 import static com.hsg.relay.routing.RoutingConfig.Balance;
 import static org.assertj.core.api.Assertions.*;
 
-@SpringBootTest
+@SpringBootTest(properties="hsg.nostro.allow-demo-source=true")
 @Transactional
 class C4ServiceTest {
     @Autowired
@@ -28,6 +28,8 @@ class C4ServiceTest {
     ProviderRepository providers;
     @Autowired
     RuleAuditRepository audit;
+    @Autowired
+    com.hsg.relay.nostro.NostroSyncService nostroSync;
 
     @Test
     void listingShowsBalancesRatesAndFundingSwitches() {
@@ -142,18 +144,25 @@ class C4ServiceTest {
 
     @Test
     void routingUsesSameC4Result() throws Exception {
+        var now = java.time.OffsetDateTime.now();
         ObjectNode req = (ObjectNode) json.readTree("""
                 {"paymentId":"C4-TEST","clientId":"C10002","debitCurrency":"HKD","paymentCurrency":"USD","amount":20000,
                 "beneficiaryBankCountry":"US","beneficiaryAddressCountry":"US","beneficiaryBankBic":"CHASUS33","chargeOption":"SHA",
                 "orderingCountry":"HK","clientCountry":"HK","directorUboNationalities":[],"paymentType":"TRADE","clientSegment":"STANDARD",
                 "requestedValueDate":"2026-11-20","at":"2026-11-20T10:00:00+08:00"}
                 """);
+        req.put("at", now.toString());
+        req.put("requiredNostroAmount", 20000);
         var result = routing.simulate(json.convertValue(req, RoutingService.Request.class));
         var t1 = result.candidates().stream().filter(c -> c.providerCode.equals("PROV-T1")).findFirst().orElseThrow();
         var check = t1.checks.stream().filter(x -> x.code().equals("C4")).findFirst().orElseThrow();
-        var standalone = c4.simulate(new C4Service.Input("PROV-T1", "HKD", "USD", new BigDecimal("20000"), null)).venues().get(0).calculation();
-        assertThat(check.detail()).isInstanceOf(C4Calculator.Result.class).isEqualTo(standalone); // 同一计算器：结果逐字段一致
-        assertThat(check.reasons()).isEqualTo(standalone.reasons());
+        var standalone = c4.simulatePosition(new C4Service.PositionInput("PROV-T1", null, "HKD", "USD", new BigDecimal("20000"),
+                new BigDecimal("20000"), null, now)).decision();
+        assertThat(check.detail()).isInstanceOf(com.hsg.relay.nostro.C4DecisionService.Decision.class);
+        var actual = (com.hsg.relay.nostro.C4DecisionService.Decision) check.detail();
+        assertThat(actual.status()).isEqualTo(standalone.status());
+        assertThat(actual.position()).isEqualTo(standalone.position());
+        assertThat(check.reasons()).isEmpty();
     }
 
     @Test
@@ -162,22 +171,27 @@ class C4ServiceTest {
         for (String code : List.of("PROV-T1", "PROV-HO", "PROV-GD")) {
             int index = c4.balances().rows().stream().filter(r -> r.balance().provider().equals(code) && r.balance().currency().equals("USD")).findFirst().orElseThrow().index();
             c4.save(new C4Service.Save(c4.balances().revision(), index, new Balance(code, "USD", BigDecimal.ZERO, new BigDecimal("100"))));
+            nostroSync.saveManual(new com.hsg.relay.nostro.NostroBalanceAdapter.BalanceResult(code,"DEMO-USD","USD","BOOKED",
+                    BigDecimal.ZERO,java.time.OffsetDateTime.now(),"TEST-MANUAL"));
         }
         var w = providers.findById("PROV-W").orElseThrow();
         w.status = "NOT_LIVE";
         providers.save(w);
+        var gd = providers.findById("PROV-GD").orElseThrow();
+        gd.fundingCheckEnabled = true;
+        providers.save(gd);
         ObjectNode req = (ObjectNode) json.readTree("""
                 {"paymentId":"C4-REFER","clientId":"C10002","debitCurrency":"USD","paymentCurrency":"USD","amount":10000,
                 "beneficiaryBankCountry":"US","beneficiaryAddressCountry":"US","beneficiaryBankBic":"CHASUS33","chargeOption":"SHA",
                 "orderingCountry":"HK","clientCountry":"HK","directorUboNationalities":[],"paymentType":"TRADE","clientSegment":"STANDARD",
                 "requestedValueDate":"2026-11-20","at":"2026-11-20T10:00:00+08:00"}
                 """);
+        req.put("at", java.time.OffsetDateTime.now().toString());
         var result = routing.simulate(json.convertValue(req, RoutingService.Request.class));
         assertThat(result.result()).isEqualTo("REFER");
         assertThat(result.reasonCode()).isEqualTo("FUNDING_SHORTFALL");
         var t1 = result.candidates().stream().filter(c -> c.providerCode.equals("PROV-T1")).findFirst().orElseThrow();
-        var c = (C4Calculator.Result) t1.checks.stream().filter(x -> x.code().equals("C4")).findFirst().orElseThrow().detail();
-        assertThat(c.accountFound()).isTrue();
-        assertThat(c.available()).isEqualByComparingTo("-100");
+        var c = (com.hsg.relay.nostro.C4DecisionService.Decision) t1.checks.stream().filter(x -> x.code().equals("C4")).findFirst().orElseThrow().detail();
+        assertThat(c.position().availableBalance()).isEqualByComparingTo("-100");
     }
 }

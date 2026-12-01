@@ -59,7 +59,8 @@ public class ScoreRuleService {
                                 String publishedBy, String note) {
     }
 
-    public record GroupSummary(String groupCode, String name, int priority, int score, boolean enabled, String condition) {
+    public record GroupSummary(String groupCode, String name, int priority, int score, boolean enabled, String condition,
+                               String providerScope, List<String> providerCodes) {
     }
 
     public record VersionSummary(int version, LocalDateTime effectiveFrom, LocalDateTime publishedAt, String publishedBy,
@@ -120,7 +121,7 @@ public class ScoreRuleService {
                                             String note, ScoreRule rule) {
         List<GroupSummary> groups = rule.groups().stream()
                 .map(g -> new GroupSummary(g.groupCode(), g.name(), g.priority(), g.result() == null ? 0 : g.result().score(),
-                        Boolean.TRUE.equals(g.enabled()), null)).toList();
+                        Boolean.TRUE.equals(g.enabled()), null, g.providerScope(), g.providerCodes())).toList();
         return new VersionSummary(version, effectiveFrom, publishedAt, publishedBy, note, groups);
     }
 
@@ -153,7 +154,13 @@ public class ScoreRuleService {
 
     /** 结构校验 + 发布前检查，不落库：给页面的「校验规则」用，也是发布时的同一套检查。 */
     public ScoreRuleEngine.PublishCheck check(JsonNode body, String ruleCode, Set<String> inputFields, Map<String, List<Object>> probeDomain) {
-        return engine.checkForPublish(engine.compile(draftRule(body, ruleCode, inputFields), 0, inputFields), probeDomain);
+        return check(body, ruleCode, inputFields, probeDomain, null);
+    }
+
+    /** 同上，并检查评分组的适用合作方：knownProviders 是当前全部合作方编码（null 表示不检查）。 */
+    public ScoreRuleEngine.PublishCheck check(JsonNode body, String ruleCode, Set<String> inputFields, Map<String, List<Object>> probeDomain,
+                                              Set<String> knownProviders) {
+        return engine.checkForPublish(engine.compile(draftRule(body, ruleCode, inputFields), 0, inputFields), probeDomain, knownProviders);
     }
 
     /**
@@ -162,6 +169,13 @@ public class ScoreRuleService {
      */
     @Transactional
     public PublishedView publish(String ruleCode, PublishRequest request, Set<String> inputFields, Map<String, List<Object>> probeDomain) {
+        return publish(ruleCode, request, inputFields, probeDomain, null);
+    }
+
+    /** 同上，并在发布前检查评分组的适用合作方（编码是否存在、覆盖情况）；knownProviders 为 null 时不检查。 */
+    @Transactional
+    public PublishedView publish(String ruleCode, PublishRequest request, Set<String> inputFields, Map<String, List<Object>> probeDomain,
+                                 Set<String> knownProviders) {
         if (request == null) throw new IllegalArgumentException("发布请求不能为空");
         String who = requireText(request.operator(), "发布必须提供操作人");
         if (!publishers.isEmpty() && Arrays.stream(publishers.split(",")).map(String::trim).noneMatch(who::equals))
@@ -173,7 +187,7 @@ public class ScoreRuleService {
         ScoreRuleVersion latest = versions.findTopByRuleCodeOrderByVersionDesc(ruleCode).orElse(null);
         int next = latest == null ? 1 : latest.version + 1;
         ScoreRuleEngine.Prepared prepared = engine.compile(draft, next, inputFields);
-        ScoreRuleEngine.PublishCheck check = engine.checkForPublish(prepared, probeDomain);
+        ScoreRuleEngine.PublishCheck check = engine.checkForPublish(prepared, probeDomain, knownProviders);
         if (!check.ok())
             throw new IllegalArgumentException("发布校验未通过：\n- " + String.join("\n- ", check.errors()));
         if (!check.warnings().isEmpty() && !Boolean.TRUE.equals(request.acknowledgeCoverageGaps()))
@@ -189,7 +203,7 @@ public class ScoreRuleService {
                 throw new IllegalArgumentException("生效时间不能早于上一版本 v" + latest.version + " 的发布时间 " + latest.publishedAt + "，否则会改变已发生决策的回放结果");
         }
         List<ScoreRule.Group> groups = draft.groups().stream().map(g -> new ScoreRule.Group(g.groupCode(), g.name(), g.priority(), g.condition(),
-                g.result(), g.enabled(), next)).toList();
+                g.result(), g.enabled(), next, g.providerScope(), g.providerCodes())).toList();
         ScoreRule snapshot = new ScoreRule(draft.ruleCode(), draft.ruleType(), draft.matchMode(), draft.scoreRange(), groups, draft.enabled());
         String payload = write(snapshot);
         String before = latest == null ? null : latest.payloadJson;
@@ -219,7 +233,7 @@ public class ScoreRuleService {
         ScoreRuleEngine.PublishCheck check = engine.checkForPublish(engine.compile(draft, 1, inputFields), probeDomain);
         if (!check.ok()) throw new IllegalStateException("默认评分规则未通过发布校验：" + String.join("；", check.errors()));
         List<ScoreRule.Group> groups = draft.groups().stream().map(g -> new ScoreRule.Group(g.groupCode(), g.name(), g.priority(), g.condition(),
-                g.result(), g.enabled(), 1)).toList();
+                g.result(), g.enabled(), 1, g.providerScope(), g.providerCodes())).toList();
         ScoreRule snapshot = new ScoreRule(draft.ruleCode(), draft.ruleType(), draft.matchMode(), draft.scoreRange(), groups, draft.enabled());
         String payload = write(snapshot);
         versions.save(new ScoreRuleVersion(ruleCode, 1, snapshot.ruleType(), snapshot.matchMode(), payload, DEFAULT_EFFECTIVE_FROM, now(), operator, note));
@@ -269,12 +283,19 @@ public class ScoreRuleService {
         }
     }
 
-    /** 草稿的规范形式：评分组按优先级升序，版本号清空（版本号只在发布快照里写入）。 */
+    /**
+     * 草稿的规范形式：评分组按优先级升序，版本号清空（版本号只在发布快照里写入）；
+     * 适用全部合作方的评分组不带合作方清单（ALL 不需要维护清单，草稿与已发布比较时也不会因残留清单被判为「已修改」）。
+     */
     static ScoreRule normalize(ScoreRule rule) {
         if (rule.groups() == null) return rule;
         List<ScoreRule.Group> groups = rule.groups().stream()
                 .sorted(Comparator.comparing(ScoreRule.Group::priority, Comparator.nullsLast(Comparator.<Integer>naturalOrder())))
-                .map(g -> g.version() == null ? g : new ScoreRule.Group(g.groupCode(), g.name(), g.priority(), g.condition(), g.result(), g.enabled(), null))
+                .map(g -> {
+                    List<String> codes = g.appliesToAll() ? List.of() : g.providerCodes();
+                    return g.version() == null && codes.equals(g.providerCodes()) ? g
+                            : new ScoreRule.Group(g.groupCode(), g.name(), g.priority(), g.condition(), g.result(), g.enabled(), null, g.providerScope(), codes);
+                })
                 .toList();
         return new ScoreRule(rule.ruleCode(), rule.ruleType(), rule.matchMode(), rule.scoreRange(), groups, rule.enabled());
     }

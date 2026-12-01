@@ -181,7 +181,15 @@ public final class RuleExecutionContext {
     }
 
     /** 可在条件里使用函数节点的规则（有各自的受控路径和执行上下文）。 */
-    public static final Set<String> FUNCTION_RULES = Set.of("C1", "C2", "C3", "C5", "C7", "C8");
+    public static final Set<String> FUNCTION_RULES = Set.of("C1", "C2", "C3", "C4", "C5", "C7", "C8");
+    public static final List<Path> C4_PATHS = List.of(
+            new Path("candidate.providerCode", Group.CANDIDATE, "STRING", "候选合作方"),
+            new Path("candidate.nostroAccountId", Group.CANDIDATE, "STRING", "实际 Nostro 账户"),
+            new Path("transaction.debitCurrency", Group.TRANSACTION, "STRING", "实际扣账币种"),
+            new Path("transaction.requiredNostroAmount", Group.TRANSACTION, "DECIMAL", "本笔所需头寸"),
+            new Path("context.decisionTime", Group.CONTEXT, "DATE", "决策时间"),
+            new Path("context.monthKey", Group.CONTEXT, "STRING", "决策月份"),
+            new Path("context.ruleCode", Group.CONTEXT, "STRING", "规则编码"));
 
     /** 某条规则可用的受控路径；尚未接入函数的规则返回空清单。 */
     public static List<Path> paths(String ruleCode) {
@@ -190,6 +198,7 @@ public final class RuleExecutionContext {
             case "C1" -> C1_PATHS;
             case "C2" -> C2_PATHS;
             case "C3" -> C3_PATHS;
+            case "C4" -> C4_PATHS;
             case "C5" -> C5_PATHS;
             case "C7" -> C7_PATHS;
             case "C8" -> C8_PATHS;

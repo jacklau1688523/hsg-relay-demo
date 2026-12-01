@@ -54,7 +54,7 @@ public class C5ScoreController {
     /** 发布草稿为新的不可变版本。校验不通过返回 400，已发布版本保持不变。 */
     @PostMapping("/publish")
     public Map<String, Object> publish(@RequestBody ScoreRuleService.PublishRequest request) {
-        var published = rules.publish(C5ScoreService.RULE_CODE, request, C5ScoreService.INPUT_FIELDS, C5ScoreService.PROBE_DOMAIN);
+        var published = rules.publish(C5ScoreService.RULE_CODE, request, C5ScoreService.INPUT_FIELDS, C5ScoreService.PROBE_DOMAIN, scoring.providerCodes());
         return Map.of("published", published, "view", rules.view(C5ScoreService.RULE_CODE));
     }
 

@@ -30,8 +30,8 @@ public class C4Controller {
     }
 
     @PostMapping("/simulate")
-    public C4Service.Simulation simulate(@RequestBody C4Service.Input in) {
-        return service.simulate(in);
+    public C4Service.PositionSimulation simulate(@RequestBody C4Service.PositionInput in) {
+        return service.simulatePosition(in);
     }
 
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})

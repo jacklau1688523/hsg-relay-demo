@@ -24,7 +24,7 @@ function c5RenderScoreCards(published){
     // 全部是已发布的数据：一律实线卡片（虚线只用于「尚未发布」的占位），概览信息占满一行放在最上面
     const groups=(published.rule.groups||[]).filter(g=>g.enabled!==false);
     box.innerHTML=`<div class="scorecard wide" style="padding:10px 17px"><span>当前生效：已发布 v${published.version} · ${esc(published.rule.matchMode)} · 分数范围 ${published.rule.scoreRange.min}–${published.rule.scoreRange.max} · 首个命中的评分组给出分数，0 分也不剔除候选</span></div>`
-        +groups.map(g=>`<div class="scorecard"><span>${esc(g.name)}</span><b>${g.result.score} 分</b><span>优先级 ${g.priority} · ${esc(g.groupCode)}</span></div>`).join('');
+        +groups.map(g=>`<div class="scorecard"><span>${esc(g.name)}</span><b>${g.result.score} 分</b><span>优先级 ${g.priority} · ${esc(g.groupCode)} · ${g.providerScope==='SELECTED'?'合作方 '+esc((g.providerCodes||[]).join('、')):'全部合作方'}</span></div>`).join('');
 }
 $('filterProvider').onchange=render;$('filterCurrency').onchange=render;$('query').onclick=render;
 $('refresh').onclick=async()=>{try{apply(await api('/c5/schedules'));$('pageError').textContent='';}catch(error){$('pageError').textContent=error.message;}};
@@ -44,16 +44,23 @@ function c5RenderSimulation(r,requested,compact,input){
     const source=r.draft?'当前页面草稿（未发布）':r.replay?`历史版本 v${r.scoreRuleVersion}（回放）`:`已发布版本 v${r.scoreRuleVersion}`;
     const scoreLine=scored?`${r.score} 分`:'未评分';
     const verdict=g=>g.matched===true?'<span class="good">命中</span>':g.matched===false?'未命中':'未判断';
+    // 适用合作方判断（改造前的结果没有 applicable 字段：视为适用）；不适用 = NOT_APPLICABLE，评分组被跳过、条件不判断
+    const applies=g=>g.applicable===false;
+    const scopeText=g=>g.providerScope==='SELECTED'?((g.providerCodes||[]).join('、')||'（未选择）'):'全部合作方';
+    const scopeLabel=g=>applies(g)?`<span class="badge pending">NOT_APPLICABLE</span>`:`<span class="good">MATCH</span>`;
+    // 条件判断结果：不适用时条件没有判断（—），不能显示成 false
+    const condLabel=g=>applies(g)?'—':g.matched===true?'true':g.matched===false?'false':'—';
     const head=`<div class="score-result ${scored&&r.score===0?'zero':''}${compact?' compact':''}"><span>C5 速度评分 · ${esc(source)}</span><b>${esc(scoreLine)}</b><small>${scored?`命中评分组 ${esc(r.matchedScoreGroup)} · ${r.scoreRuleVersion==null?'草稿（无版本号）':'规则版本 v'+r.scoreRuleVersion}`:`${esc(C5_STATUS[r.scoreStatus]||'')} · ${esc(r.scoreMessage||'')}`}${compact?' · ':'<br>'}仅参与打分 · 不剔除候选</small></div>`;
     const reachLine=`命中覆盖行 #${r.selectedIndex+1} · ${esc(reach.provider)} / ${esc(reach.currency)} · 覆盖配置版本 ${r.revision} · C3 条件版本 ${r.c3ConditionVersion??'—'}`;
     if(compact)return head
-    +`<div class="kvsec"><div class="kvtitle">交易与覆盖行</div><dl class="kv">${kv('合作方',input?input.providerCode:reach.provider)}${kv('交易币种',input?input.paymentCurrency:reach.currency)}${kv('C3 匹配覆盖行 ID',`#${r.selectedIndex+1}`,reachLine)}</dl></div>`
+    +`<div class="notice">候选合作方：${esc(input?input.providerCode:reach.provider)} · 延迟工作日数：${c.delayBusinessDays}</div>`
+    +`<div class="kvsec"><div class="kvtitle">交易与覆盖行</div><dl class="kv">${kv('候选合作方 providerCode',input?input.providerCode:reach.provider)}${kv('交易币种',input?input.paymentCurrency:reach.currency)}${kv('C3 匹配覆盖行 ID',`#${r.selectedIndex+1}`,reachLine)}</dl></div>`
     +`<div class="kvsec"><div class="kvtitle">工作日与截单</div><dl class="kv">${kv('评估时间',c.evaluatedAt.replace('T',' '),`截单 ${reach.cutoff} ${reach.zone}`)}${kv('当前是否工作日',yesNo(c.currentBusinessDay))}${kv('是否早于截单时间',yesNo(c.beforeCutoff))}${kv('工作日偏移数',`+${reach.offsetDays} 个工作日`)}${kv('起算方式',rollReason[c.rollReason]||'—')}</dl></div>`
     +`<div class="kvsec"><div class="kvtitle">起息日</div><dl class="kv">${kv('请求起息日',c.requestedValueDate,r.requestedValueDateDefaulted?'未填写，默认香港当日':'')}${kv('最早可实现起息日',c.earliestValueDate,`基准工作日 ${c.baseBusinessDate} + ${reach.offsetDays}`)}${kv('候选起息日',c.candidateValueDate)}${kv('延迟工作日数',`${c.delayBusinessDays} 个工作日`)}</dl></div>`
     +`<div class="kvsec"><div class="kvtitle">速度评分</div><dl class="kv">${kv('命中评分组',scored?r.matchedScoreGroup:'—',scored?'':C5_STATUS[r.scoreStatus]||'')}${kv('最终 C5 得分',scoreLine,r.draft?'草稿试算，不影响实际评分':r.replay?'历史回放，不改变当前生效版本':'当前生效版本')}</dl>`
-    +((r.groupResults||[]).length?`<div class="kvtitle" style="margin-top:10px">评分组逐组判断（${r.draft?'当前页面草稿':'规则 v'+r.scoreRuleVersion}）</div>${r.groupResults.map(g=>`<div class="gout${g.matched===true?' hit':''}"><span class="gprio">${g.priority}</span><div><b>${esc(g.name)}</b> <span class="muted">${esc(g.groupCode)}</span> · ${g.score??'—'} 分 · ${verdict(g)}${g.expression?`<br><span class="muted">${esc(g.expression)}</span>`:''}${g.note&&!['命中','未命中'].includes(g.note)?`<br><span class="muted">${esc(g.note)}</span>`:''}</div></div>`).join('')}`:'')
+    +((r.groupResults||[]).length?`<div class="kvtitle" style="margin-top:10px">评分组逐组判断（${r.draft?'当前页面草稿':'规则 v'+r.scoreRuleVersion}）</div>${r.groupResults.map(g=>`<div class="gout${g.matched===true?'hit':applies(g)?' skipped':''}"><span class="gprio">${g.priority}</span><div><b>${esc(g.name)}</b> <span class="muted">${esc(g.groupCode)}</span> · ${g.score??'—'} 分 · ${verdict(g)}<br><span class="muted">合作方：</span>${esc(scopeText(g))} → ${scopeLabel(g)}<br><span class="muted">条件：</span>${g.expression?`${esc(g.expression)} → `:''}<b>${condLabel(g)}</b>${g.note&&!['命中','未命中'].includes(g.note)?`<br><span class="muted">${esc(g.note)}</span>`:''}</div></div>`).join('')}`:'')
     +`</div><div class="notice">${esc(r.note)}</div>`;
-    const groups=(r.groupResults||[]).map(g=>`<tr class="${g.matched?'row-selected':''}"><td>${g.priority}</td><td>${esc(g.name)}<br><span class="muted">${esc(g.groupCode)}</span></td><td>${esc(g.expression||'')}</td><td>${g.score??'—'}</td><td>${verdict(g)}</td><td class="muted">${esc(g.note||'')}</td></tr>`).join('');
+    const groups=(r.groupResults||[]).map(g=>`<tr class="${g.matched?'row-selected':applies(g)?'row-skipped':''}"><td>${g.priority}</td><td>${esc(g.name)}<br><span class="muted">${esc(g.groupCode)}</span></td><td>${esc(scopeText(g))} → ${scopeLabel(g)}</td><td>${esc(g.expression||'')} → ${condLabel(g)}</td><td>${g.score??'—'}</td><td>${verdict(g)}</td><td class="muted">${esc(g.note||'')}</td></tr>`).join('');
     return head
     +`<div class="notice">${reachLine}</div>`
     +step(1,'当前时间与截单',c.evaluatedAt.replace('T',' '),`截单 ${reach.cutoff} ${reach.zone}。${rollReason[c.rollReason]||''}`)
@@ -61,8 +68,8 @@ function c5RenderSimulation(r,requested,compact,input){
     +step(3,'最早可实现起息日',c.earliestValueDate,`基准工作日 + ${reach.offsetDays} 个工作日。`)
     +step(4,'客户请求起息日',c.requestedValueDate,requested?'使用上送的请求日期。':'请求日期未填写，默认香港当日（已记录默认标记）。')
     +step(5,'候选起息日',c.candidateValueDate,'max（请求起息日，最早可实现起息日），随路由返回给网银。')
-    +step(6,'延迟工作日与速度分',`${c.delayBusinessDays} 个工作日 → ${scoreLine}`,'最早日不晚于请求日为 0 延迟；分数由速度评分规则按优先级首个命中的评分组给出。')
-    +`${(r.groupResults||[]).length?`<div class="tablewrap score-table"><table><thead><tr><th>优先级</th><th>评分组</th><th>条件</th><th>分数</th><th>结果</th><th>说明</th></tr></thead><tbody>${groups}</tbody></table></div>`:''}`
+    +step(6,'延迟工作日与速度分',`${c.delayBusinessDays} 个工作日 → ${scoreLine}`,'最早日不晚于请求日为 0 延迟；分数由速度评分规则按优先级逐个判断适用合作方后、首个命中条件的评分组给出。')
+    +`${(r.groupResults||[]).length?`<div class="tablewrap score-table"><table><thead><tr><th>优先级</th><th>评分组</th><th>适用合作方 → 判断</th><th>条件 → 判断</th><th>分数</th><th>结果</th><th>说明</th></tr></thead><tbody>${groups}</tbody></table></div>`:''}`
     +`<div class="notice">${esc(r.note)}</div>`;
 }
 function showSimulation(containerId,html,isError){const box=$(containerId);box.className=isError?'err':'';box.innerHTML=html;}

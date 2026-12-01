@@ -246,16 +246,14 @@
             <div class="toplinks"><a href="/c3.html">C3 业务覆盖</a><a href="/c5.html">C5 起息日</a><a
                     href="/providers.html">合作方管理</a><a href="/routing.html">全流程 Check</a></div>
             <div class="heading"><h1>C4 头寸资金校验</h1>
-                <div class="muted">数据源为合作方资金校验开关（9.1）、合作方详情中维护的往来账 nostro 余额，以及尚未记账的已路由交易占用金额。C4
-                    为过滤器：可用头寸不足本笔账户币种等价金额时剔除候选并返回 FUNDING_SHORTFALL。
+                <div class="muted">按实际扣账账户和币种查询 Nostro 快照；BOOKED 余额扣除有效未记账占用，AVAILABLE 余额不重复扣减。余额缺失或过期将返回明确错误。
                 </div>
             </div>
             <div class="panel" data-check-switch="C4"></div>
             <div class="scorecards">
                 <div class="scorecard"><span>步骤 1 · 资金校验开关</span><b>合作方开关 OFF → 直接通过</b><span>后补头寸的合作方（如 Wise）设为 OFF，资金由资金部在合作方出款前补足；开关在合作方管理维护</span>
                 </div>
-                <div class="scorecard"><span>步骤 2 · 账户币种判定</span><b>NONE / TREASURY 取交易币种，PROVIDER
-                    取扣账币种</b><span>外汇渠道决定校验哪一个币种的往来账（nostro）</span></div>
+                <div class="scorecard"><span>步骤 2 · 账户币种判定</span><b>使用实际扣账账户及币种</b><span>跨币种交易须明确上送本笔所需头寸金额</span></div>
                 <div class="scorecard"><span>步骤 3–4 · 可用头寸</span><b>可用头寸 ≥ 本笔等价金额</b><span>可用头寸＝账户余额 − 未记账已路由占用；不通过返回 <span
                         class="mono">FUNDING_SHORTFALL</span></span></div>
             </div>
@@ -272,8 +270,8 @@
                         </div>
                     </div>
                     <div class="panel">
-                        <div class="tablewrap"><table><thead><tr><th>合作方</th><th>币种</th><th>账户余额</th><th>未记账占用</th><th>可用头寸</th><th>资金校验</th><th>维护入口</th></tr></thead><tbody id="balanceRows"></tbody></table></div>
-                        <div class="notice">此处只查询已保存的余额与占用。新增、编辑、删除请到对应合作方详情的「往来账余额与占用」页签。</div>
+                        <div class="tablewrap"><table><thead><tr><th>合作方 / 账户</th><th>币种</th><th>余额 / 口径</th><th>未记账占用</th><th>可用头寸</th><th>银行余额时间</th><th>同步状态 / 来源</th><th>最近同步</th><th>操作</th></tr></thead><tbody id="balanceRows"></tbody></table></div>
+                        <div class="notice">DEMO 来源只用于演示；正式合作方接口接入后，请在详情中配置适配器并关闭演示数据源。</div>
                     </div>
                 </section>
                 <aside class="rightPanel">
@@ -287,9 +285,11 @@
                                         id="simDebit"></select></div>
                                 <div class="field"><label for="simPayment">交易币种 *</label><select
                                         id="simPayment"></select></div>
+                                <div class="field"><label for="simAccount">Nostro 账户（多账户时必填）</label><input id="simAccount" placeholder="按合作方账户自动选择"></div>
                                 <div class="field wide" style="grid-column:1 / -1"><label for="simAmount">交易金额
                                     *（交易币种）</label><input id="simAmount" type="number" min="0" step="0.01" required>
                                 </div>
+                                <div class="field wide" style="grid-column:1 / -1"><label for="simRequired">实际所需头寸金额（扣账币种；跨币种必填）</label><input id="simRequired" type="number" min="0" step="0.01"></div>
                                 <div class="field wide" style="grid-column:1 / -1"><label
                                         for="simSwitch">资金校验开关（留空用已保存）</label><select id="simSwitch">
                                     <option value="">用合作方已保存的开关</option>
@@ -297,22 +297,7 @@
                                     <option value="false">OFF · 直接通过（仅本次试算）</option>
                                 </select></div>
                             </div>
-                            <div class="notice">扣账＝交易币种：按 NONE 渠道校验交易币种账户；扣账≠交易币种：按已配置的外汇窗口逐渠道（TREASURY
-                                / PROVIDER）校验，与全流程候选生成一致。
-                            </div>
-                            <div class="samples">
-                                <button type="button" class="btn secondary tiny" data-sample="pass">示例：通过</button>
-                                <button type="button" class="btn secondary tiny" data-sample="short">头寸不足</button>
-                                <button type="button" class="btn secondary tiny" data-sample="treasury">资金部渠道
-                                </button>
-                                <button type="button" class="btn secondary tiny" data-sample="provider">合作方渠道 · 开关
-                                    ON
-                                </button>
-                                <button type="button" class="btn secondary tiny" data-sample="off">同一笔 · 开关 OFF
-                                </button>
-                                <button type="button" class="btn secondary tiny" data-sample="novenu">NO_FX_VENUE
-                                </button>
-                            </div>
+                            <div class="notice">模拟试算只读快照，不预占资金。余额新鲜度以银行余额业务时间计算。</div>
                             <button class="btn" id="simulate" type="submit" style="width:100%;margin-top:15px">▶
                                 执行头寸校验
                             </button>
@@ -329,7 +314,7 @@
         </div>
     </main>
 </div>
-<script src="/c4.js"></script>
+<script src="/c4-position.js"></script>
 <script src="/check-switch.js"></script>
 </body>
 </html>

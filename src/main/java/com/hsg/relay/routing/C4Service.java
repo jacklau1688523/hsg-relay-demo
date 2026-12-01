@@ -2,6 +2,7 @@ package com.hsg.relay.routing;
 
 import com.hsg.relay.domain.Provider;
 import com.hsg.relay.repo.ProviderRepository;
+import com.hsg.relay.nostro.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,11 +20,15 @@ public class C4Service {
     private final RoutingService routing;
     private final ProviderRepository providers;
     private final com.hsg.relay.service.CheckSwitchService checkSwitches;
+    private final NostroPositionService positions;
+    private final C4DecisionService decisions;
 
-    public C4Service(RoutingService r, ProviderRepository p, com.hsg.relay.service.CheckSwitchService checkSwitches) {
+    public C4Service(RoutingService r, ProviderRepository p, com.hsg.relay.service.CheckSwitchService checkSwitches,
+                     NostroPositionService positions,C4DecisionService decisions) {
         routing = r;
         providers = p;
         this.checkSwitches = checkSwitches;
+        this.positions=positions; this.decisions=decisions;
     }
 
     public record BalanceRow(int index, Balance balance) {
@@ -55,6 +60,30 @@ public class C4Service {
 
     public record Simulation(String status, long revision, String providerCode, boolean fundingCheckEnabled, boolean fx,
                              List<Venue> venues, String note) {
+    }
+
+    public record PositionInput(String providerCode,String nostroAccountId,String debitCurrency,String paymentCurrency,
+                                BigDecimal amount,BigDecimal requiredNostroAmount,Boolean fundingCheckEnabled,
+                                java.time.OffsetDateTime at) {}
+    public record PositionSimulation(long revision,String providerCode,C4DecisionService.Decision decision,
+                                     String note) {}
+
+    public PositionSimulation simulatePosition(PositionInput in) {
+        if (in==null || in.providerCode()==null) throw new IllegalArgumentException("合作方必填");
+        Provider provider=providers.findById(in.providerCode()).orElseThrow(() -> new IllegalArgumentException("合作方不存在"));
+        if (in.amount()==null || in.amount().signum()<=0) throw new IllegalArgumentException("交易金额必须大于 0");
+        if (in.debitCurrency()==null || !in.debitCurrency().matches("[A-Z]{3}")) throw new IllegalArgumentException("实际扣账币种必填");
+        BigDecimal required=in.requiredNostroAmount();
+        if (required==null && in.debitCurrency().equals(in.paymentCurrency())) required=in.amount();
+        // A simulation switch may turn validation off; it never persists the provider setting.
+        boolean saved=provider.fundingCheckEnabled;
+        if (in.fundingCheckEnabled()!=null) provider.fundingCheckEnabled=in.fundingCheckEnabled();
+        try {
+            var cv=routing.config();
+            var decision=decisions.check(provider,in.nostroAccountId(),in.debitCurrency(),required,
+                    positions.decisionSnapshots(),cv.config().balances(),in.at()==null?java.time.OffsetDateTime.now():in.at());
+            return new PositionSimulation(cv.revision(),provider.code,decision,"只读模拟，不预占资金；余额来源与银行业务时间见计算明细");
+        } finally { provider.fundingCheckEnabled=saved; }
     }
 
     public Listing balances() {

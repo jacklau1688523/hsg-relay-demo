@@ -276,6 +276,63 @@
         .c5e-arg input{width:100%}
         .c5e-note{min-height:16px;margin-bottom:4px}
         .gcheck{font-size:13px;line-height:1.7;display:flex;align-items:center;gap:6px;white-space:nowrap}
+        /* 评分组「适用合作方」：复选框清单复用 C2 监管能力标签（合作方编辑页）的 .tagcheck / .tag-grid 样式 */
+        .tag-grid {
+            display: flex;
+            gap: 9px;
+            flex-wrap: wrap
+        }
+        .tagcheck {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 12px;
+            padding: 8px 10px;
+            background: #f5f8fc;
+            border: 1px solid #d7e2ef;
+            border-radius: 6px
+        }
+        .tagcheck input {
+            width: 15px;
+            min-height: 15px;
+            margin: 0
+        }
+        .tagcheck.stale {
+            border-style: dashed
+        }
+        .pscope {
+            border: 1px solid #e3ebf6;
+            border-radius: 8px;
+            background: #fbfcfe;
+            padding: 10px 12px;
+            margin-bottom: 12px
+        }
+        .pscope-title {
+            font-size: 12px;
+            font-weight: 650;
+            margin-bottom: 6px
+        }
+        .pscope-modes, .pscope-tools {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 8px
+        }
+        .pscope-tools input[type=search] {
+            max-width: 240px
+        }
+        .pscope .tag-grid {
+            max-height: 190px;
+            overflow: auto;
+            padding: 2px
+        }
+        .pscope [data-pscope-note]:empty {
+            display: none
+        }
+        .gout.skipped {
+            opacity: .75
+        }
         .gcheck div{padding:2px 0}
         .pubtable td.num{text-align:center;font-weight:700}
 

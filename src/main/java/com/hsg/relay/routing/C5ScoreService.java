@@ -48,16 +48,18 @@ public class C5ScoreService implements RequiredFunctionProvider {
     private final FunctionExecutionService functions;
     private final CalculateValueDateFunction handler;
     private final Clock clock;
+    private final com.hsg.relay.repo.ProviderRepository providers;
     // 已发布版本只增不改，编译结果按「规则编码:版本号:规则内容」缓存（内容也进键，版本内容被回滚或替换时不会串用）
     private final Map<String, ScoreRuleEngine.Prepared> compiled = new ConcurrentHashMap<>();
 
     public C5ScoreService(ScoreRuleService rules, ScoreRuleEngine engine, FunctionExecutionService functions,
-                          CalculateValueDateFunction handler, Clock clock) {
+                          CalculateValueDateFunction handler, Clock clock, com.hsg.relay.repo.ProviderRepository providers) {
         this.rules = rules;
         this.engine = engine;
         this.functions = functions;
         this.handler = handler;
         this.clock = clock;
+        this.providers = providers;
     }
 
     /** 一次 C5 评分：日期计算结果 + 评分结果。没有 C3 匹配结果时两者都为空。 */
@@ -124,7 +126,8 @@ public class C5ScoreService implements RequiredFunctionProvider {
                 return new Outcome(calculation, defaulted, new ScoreResult(RULE_CODE, "NOT_PUBLISHED", null, null, null,
                         List.of(), "没有在决策时间 " + decisionTime + " 生效的已发布 C5 评分规则版本，未给出分数", details));
             if (!rule.rule().ruleCode().equals(RULE_CODE)) throw new IllegalStateException("评分规则版本不属于 " + RULE_CODE);
-            ScoreResult score = engine.evaluate(prepare(rule), variables(calculation, reach), context);
+            // 评分组先按「适用合作方」过滤（当前候选的合作方不在范围内的评分组被跳过），再按原有条件 AST 做 FIRST_MATCH
+            ScoreResult score = engine.evaluate(prepare(rule), variables(calculation, reach), context, group -> group.appliesTo(providerCode));
             details.putAll(score.details());
             return new Outcome(calculation, defaulted, new ScoreResult(RULE_CODE, score.status(), score.score(),
                     score.matchedGroupCode(), rule.version(), score.groups(), score.message(), details));
@@ -155,9 +158,14 @@ public class C5ScoreService implements RequiredFunctionProvider {
         return detail;
     }
 
-    /** 页面「校验规则」：与发布同一套检查。 */
+    /** 页面「校验规则」：与发布同一套检查（含适用合作方：编码是否存在、哪些合作方没有适用的评分组）。 */
     public ScoreRuleEngine.PublishCheck check(com.fasterxml.jackson.databind.JsonNode rule) {
-        return rules.check(rule, RULE_CODE, INPUT_FIELDS, PROBE_DOMAIN);
+        return rules.check(rule, RULE_CODE, INPUT_FIELDS, PROBE_DOMAIN, providerCodes());
+    }
+
+    /** 当前全部合作方编码（含未上线的：停用的合作方仍保留在历史版本的适用清单里）。 */
+    public java.util.Set<String> providerCodes() {
+        return providers.findAll().stream().map(p -> p.code).collect(java.util.stream.Collectors.toSet());
     }
 
     private ScoreRuleEngine.Prepared prepare(ScoreRuleService.PublishedView rule) {

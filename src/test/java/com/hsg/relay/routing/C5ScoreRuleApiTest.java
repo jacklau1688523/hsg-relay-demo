@@ -164,4 +164,51 @@ class C5ScoreRuleApiTest {
                 .andExpect(jsonPath("$[0].operation").value("PUBLISH"))
                 .andExpect(jsonPath("$[0].operator").value("ops"));
     }
+
+    /** 评分组的适用合作方：结构校验（SELECTED 至少一个）、编码有效性、保存草稿、试算里的 NOT_APPLICABLE。 */
+    @Test
+    void providerScopeIsValidatedSavedAndReported() throws Exception {
+        ObjectNode tree = (ObjectNode) json.readTree(defaultRule());
+        ObjectNode first = (ObjectNode) tree.get("groups").get(0);
+        // 已发布的默认版本没有这两个字段：读取时按 ALL 处理
+        mvc.perform(get("/api/c5/score-rule/versions/1"))
+                .andExpect(jsonPath("$.rule.groups[0].providerScope").value("ALL"))
+                .andExpect(jsonPath("$.rule.groups[0].providerCodes").isEmpty());
+        first.put("providerScope", "SELECTED").putArray("providerCodes");
+        mvc.perform(post("/api/c5/score-rule/validate").contentType("application/json").content(tree.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(containsString("至少要选择一个合作方")));
+        first.putArray("providerCodes").add("PROV-GD").add("PROV-NOPE");
+        mvc.perform(post("/api/c5/score-rule/validate").contentType("application/json").content(tree.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andExpect(jsonPath("$.errors[0]").value(containsString("PROV-NOPE")));
+        // 绑定 PROV-T1：可以保存草稿；已发布版本不变
+        first.putArray("providerCodes").add("PROV-T1");
+        mvc.perform(put("/api/c5/score-rule/draft").contentType("application/json").content(draftBody("ops", tree.toString())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.draft.rule.groups[0].providerScope").value("SELECTED"))
+                .andExpect(jsonPath("$.draft.rule.groups[0].providerCodes[0]").value("PROV-T1"))
+                .andExpect(jsonPath("$.draftChanged").value(true));
+        mvc.perform(get("/api/c5/score-rule"))
+                .andExpect(jsonPath("$.published.rule.groups[0].providerScope").value("ALL"))
+                .andExpect(jsonPath("$.history[0].groups[0].providerScope").value("ALL"));
+        // 第二组（延迟 1 → 50）改成只适用 PROV-GD：PROV-T1 试算时该组 NOT_APPLICABLE，条件不判断；本例延迟 1，第三组（≥2）未命中 → NOT_MATCHED，不给分
+        ObjectNode second = (ObjectNode) tree.get("groups").get(1);
+        second.put("providerScope", "SELECTED").putArray("providerCodes").add("PROV-GD");
+        String simulate = "{\"rule\":" + tree + ",\"input\":" + SIM_INPUT + "}";
+        mvc.perform(post("/api/c5/score-rule/simulate").contentType("application/json").content(simulate))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.draft").value(true))
+                .andExpect(jsonPath("$.groupResults[1].groupCode").value("C5-ONE-DAY"))
+                .andExpect(jsonPath("$.groupResults[1].applicable").value(false))
+                .andExpect(jsonPath("$.groupResults[1].matched").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.groupResults[1].note").value(containsString("NOT_APPLICABLE")))
+                .andExpect(jsonPath("$.groupResults[2].groupCode").value("C5-TWO-PLUS"))
+                .andExpect(jsonPath("$.groupResults[2].applicable").value(true))
+                .andExpect(jsonPath("$.groupResults[2].matched").value(false))
+                .andExpect(jsonPath("$.scoreStatus").value("NOT_MATCHED"))
+                .andExpect(jsonPath("$.score").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.scoreMessage").value(containsString("NOT_APPLICABLE")));
+    }
 }
