@@ -7,6 +7,11 @@ let c1CompiledExpression = null;
 let c1FunctionCatalog = null, c1FunctionCatalogError = '', c1FunctionTarget = null, c1FunctionDrafts = {}, c1FunctionResults = {};
 // 展开状态只在页面内保存，不写入条件 JSON，也不影响已校验的表达式。
 let c1FoldState = new WeakMap();
+// 本编辑器只服务 C1。C1 已关闭「新增函数条件」：入口按钮不显示，会产生新 FUNCTION 节点的路径（添加函数、从表达式还原）一律拦住。
+// 已有函数条件（历史规则）照常显示、编辑、保存和执行，加载 / 回放不受影响；C2–C10 的编辑器各有自己的组件，不受影响。
+const c1RuleCode = 'C1';
+const c1AllowNewFunctions = ruleCode => ruleCode !== 'C1';
+const c1HasFunction = node => c1IsFunction(node) || (c1IsGroup(node) && node.children.some(c1HasFunction));
 // 比较运算符的显示文案统一取自 operator-labels.js（下拉 option 的 value 仍是枚举编码）
 const c1Sources = {CANDIDATE:'候选合作方',TRANSACTION:'本笔交易',CONTEXT:'规则上下文',FIELD:'元数据字段'};
 const c1Split = value => String(value||'').split(',').map(x=>x.trim()).filter(Boolean);
@@ -192,7 +197,10 @@ function c1Remove(path){
 function c1Add(path,kind){
   const group=c1Node(path);
   if(group.children.length>=20){alert('每组最多20项');return;}
-  if(kind==='function'){c1OpenFunctionPicker(path);return;}
+  if(kind==='function'){
+    if(!c1AllowNewFunctions(c1RuleCode)){alert('C1 规则不再支持新增函数条件，已有函数条件仍可正常编辑和保存');return;}
+    c1OpenFunctionPicker(path);return;
+  }
   if(kind==='group'&&c1DepthOf(path)>=5){alert('最多6层条件组');return;}
   group.children.push(kind==='group'?{type:'GROUP',logic:'OR',children:[c1DefaultLeaf()]}:c1DefaultLeaf());c1RenderTree();
 }
@@ -396,7 +404,7 @@ function c1RenderGroup(group,path,depth=0,title=''){
   const body=group.children.map((child,i)=>`${i?`<div class="c1-join"><select aria-label="第 ${i} 个条件连接符" title="单独修改此连接符；其它关系自动保留在括号组中" onchange="c1ChangeJoin('${path}',${i},this.value)"><option value="AND" ${logic==='AND'?'selected':''}>AND</option><option value="OR" ${logic==='OR'?'selected':''}>OR</option></select><button type="button" class="btn secondary tiny" title="将连接符两侧的条件放入同一括号组" aria-label="将两侧条件用括号分组" onclick="c1WrapPair('${path}',${i})">（ ）括号分组</button></div>`:''}${c1IsGroup(child)?c1RenderGroup(child,path?path+'.'+i:String(i),depth+1):c1IsFunction(child)?c1RenderFunction(child,path?path+'.'+i:String(i)):c1RenderLeaf(child,path?path+'.'+i:String(i))}`).join('');
   const names=group.children.slice(0,3).map(child=>c1IsGroup(child)?'子条件组':c1IsFunction(child)?`ƒ ${c1FunctionName(child.functionCode)}`:c1Fields().find(f=>f.fieldCode===child.field)?.fieldName||child.field||'字段');
   const summary=`<div class="c1-fold-summary" ${folded?'':'hidden'}>${esc(logic)} · ${esc(names.join('、'))}${group.children.length>3?' 等':''}</div>`;
-  return `<div class="c1-group${folded?' is-folded':''}">${head}${summary}<div class="c1-group-body" ${folded?'hidden':''}>${depth?'<div class="c1-paren c1-paren-open">（</div>':''}${body}${depth?'<div class="c1-paren c1-paren-close">）</div>':''}<div class="actions"><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','leaf')">＋ 添加条件</button><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','group')">▧ 添加子条件组</button><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','function')">ƒ 添加函数</button></div></div></div>`;
+  return `<div class="c1-group${folded?' is-folded':''}">${head}${summary}<div class="c1-group-body" ${folded?'hidden':''}>${depth?'<div class="c1-paren c1-paren-open">（</div>':''}${body}${depth?'<div class="c1-paren c1-paren-close">）</div>':''}<div class="actions"><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','leaf')">＋ 添加条件</button><button type="button" class="btn secondary tiny" onclick="c1Add('${path}','group')">▧ 添加子条件组</button>${c1AllowNewFunctions(c1RuleCode)?`<button type="button" class="btn secondary tiny" onclick="c1Add('${path}','function')">ƒ 添加函数</button>`:''}</div></div></div>`;
 }
 function c1ToggleFold(path,button){
   const node=c1Node(path),folded=c1FoldState.get(node)!==true;
@@ -572,6 +580,8 @@ async function c1ImportExpression(){
   try{
     if(!c1FunctionCatalog)await c1LoadFunctionCatalog();
     const parsed=c1ParseExpression($('c1ExpressionImportText').value);
+    // 从表达式还原不能给 C1 带入新的函数条件
+    if(c1HasFunction(parsed)&&!c1AllowNewFunctions(c1RuleCode))throw Error('C1 规则不再支持新增函数条件：表达式里不能包含函数调用，请去掉函数调用后再还原');
     const tree=c1IsGroup(parsed)?parsed:{type:'GROUP',logic:'AND',children:[parsed]};
     // 表达式只记录条件和 AND / OR，根条件组的别名、分组方式无法从表达式还原：当前配置有多个根条件组或设置了别名时先说明再替换
     const roots=c1Roots();
@@ -656,6 +666,7 @@ function c1FunctionDraft(fn){
 // 每个函数一份草稿（参数绑定 / 比较方式 / 期望值），打开选择器时按默认形态初始化
 function c1InitFunctionDrafts(){c1FunctionCatalog?.functions.forEach(fn=>{c1FunctionDrafts[fn.functionCode]||=c1FunctionDraft(fn);});}
 function c1OpenFunctionPicker(path){
+  if(!c1AllowNewFunctions(c1RuleCode))return;
   const group=c1Node(path);
   if(group.children.length>=20){alert('每组最多20项');return;}
   c1FunctionTarget=path;c1FunctionDrafts={};c1FunctionResults={};
@@ -743,7 +754,7 @@ function c1SimulationHtml(r){
 }
 function c1AddFunction(code){
   const draft=c1FunctionDrafts[code];
-  if(!draft||c1FunctionTarget===null)return;
+  if(!draft||c1FunctionTarget===null||!c1AllowNewFunctions(c1RuleCode))return;
   c1Node(c1FunctionTarget).children.push({type:'FUNCTION',functionCode:code,arguments:{...draft.arguments},operator:draft.operator,value:draft.value});
   c1CloseFunctionPicker();c1RenderTree();
 }

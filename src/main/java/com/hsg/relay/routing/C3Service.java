@@ -54,15 +54,15 @@ public class C3Service {
             throw new IllegalArgumentException("银行范围须为 ALL 或 LIST");
         if (in.reach().bics() == null || ("ALL".equals(in.bankScope()) && !in.reach().bics().isEmpty()) || ("LIST".equals(in.bankScope()) && in.reach().bics().isEmpty()))
             throw new IllegalArgumentException("ALL 范围不填 BIC；LIST 范围至少填写一个 BIC8");
+        if (in.reach().provider() == null || !providers.existsById(in.reach().provider()))
+            throw new IllegalArgumentException("合作方不存在");
         var cv = routing.config();
         if (in.revision() != cv.revision()) throw new IllegalArgumentException("配置已更新，请刷新后重试");
         var rows = new ArrayList<>(cv.config().reaches());
         if (in.index() == null) rows.add(in.reach());
         else {
             if (in.index() < 0 || in.index() >= rows.size()) throw new IllegalArgumentException("覆盖行不存在");
-            // 编辑只替换这一行的内容：覆盖行不能被改挂到别的合作方，其余行和当日 / 当月累计都不动
-            if (!rows.get(in.index()).provider().equals(in.reach().provider()))
-                throw new IllegalArgumentException("覆盖行所属合作方不可修改");
+            // 编辑可调整所属合作方；C5/C6 参数仍随同一覆盖行迁移，其他行和累计数据不变。
             rows.set(in.index(), in.reach());
         }
         routing.saveConfig(new RoutingService.ConfigView(cv.revision(), cv.config().withReaches(rows)));

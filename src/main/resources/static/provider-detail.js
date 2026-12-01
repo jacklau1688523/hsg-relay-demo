@@ -4,7 +4,7 @@
 const state = {view: null, tags: [], tab: 'base', request: 0};
 const params = new URLSearchParams(location.search);
 const code = params.get('code');
-const TABS = ['base', 'appetites', 'usage', 'balances', 'reaches', 'limits', 'fees', 'preferences', 'agreements', 'schedules', 'exclusions', 'approvals', 'restrictions', 'audit'];
+const TABS = ['base', 'appetites', 'usage', 'balances', 'limits', 'fees', 'preferences', 'agreements', 'schedules', 'exclusions', 'approvals', 'restrictions', 'audit'];
 
 function pretty(text) {
     try {
@@ -792,11 +792,7 @@ $('reachesView').addEventListener('submit',async e=>{
 });
 $('limitsView').addEventListener('click',async e=>{
     if(e.target.closest('[data-today-edit]')){openTabEditor('providerTodayForm');return;}
-    if(e.target.closest('[data-limit-new]')){
-        await activate('reaches');
-        renderReachForm();
-        return;
-    }
+    if(e.target.closest('[data-limit-new]')){location.href=`/c3.html?provider=${encodeURIComponent(code)}&new=1`;return;}
     if(e.target.closest('[data-limit-cancel]')){closeTabEditor('limitFormPanel');return;}
     const edit=e.target.closest('[data-limit-edit]');
     if(edit){const entry=limitListing.rows.find(item=>item.index===Number(edit.dataset.limitEdit)&&item.reach.provider===code);if(entry){renderLimitForm(entry);}return;}
@@ -1102,6 +1098,7 @@ $('usageView').addEventListener('click', async e => {
     openTabEditor('usageForm');
 });
 const initial = params.get('tab');
+if (initial === 'reaches') location.replace(`/c3.html?provider=${encodeURIComponent(code)}`);
 state.tab = TABS.includes(initial) ? initial : 'base';
 reloadIfChangedSinceLoad();
 // 浏览器「后退」回到本页（如到 C1 业务准入页维护后返回）时，页面来自往返缓存、脚本不会重新执行，看到的还是离开时的数据：

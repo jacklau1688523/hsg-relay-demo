@@ -79,6 +79,20 @@ class C3ServiceTest {
         assertThat(c5ReadsEditedRow(saved)).isTrue();
     }
 
+    @Test
+    void editCanMoveCoverageToAnotherProviderWithoutLosingScheduleOrLimits() {
+        var before = c3.list();
+        var original = before.rows().get(0).reach();
+        String targetProvider = original.provider().equals("PROV-GD") ? "PROV-T1" : "PROV-GD";
+        var moved = new Reach(targetProvider, original.currency(), "CA", "CA-ON", List.of("ABCDCA12"),
+                original.charges(), original.zone(), original.cutoff(), original.offsetDays(),
+                original.perPaymentUsd(), original.dailyUsd(), original.holidays(), original.enabled(), original.annualHolidays());
+        var after = c3.save(new C3Service.Save(before.revision(), 0, "LIST", moved));
+        assertThat(after.rows()).hasSize(before.rows().size());
+        assertThat(after.rows().get(0).reach()).isEqualTo(moved);
+        assertThat(c5.list().rows().get(0).reach()).isEqualTo(moved);
+    }
+
     // 编辑冲突或不合法：明确报错，配置和审计都不变（没有部分更新）
     @Test
     void invalidEditIsRejectedWithoutPartialUpdate() {
