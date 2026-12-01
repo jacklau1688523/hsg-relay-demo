@@ -159,6 +159,19 @@ public final class RuleExecutionContext {
             new Path("context.monthKey", Group.CONTEXT, "STRING", "决策月份 YYYY-MM"),
             new Path("context.ruleCode", Group.CONTEXT, "STRING", "规则编码"));
 
+    /** C6 交易限额上下文：候选合作方、限额比较用的交易要素（金额为美元等价）与决策时间；当日累计由执行器经请求级缓存交给字段解析器。 */
+    public static final List<Path> C6_PATHS = List.of(
+            new Path("candidate.providerCode", Group.CANDIDATE, "STRING", "候选合作方编码"),
+            new Path("transaction.paymentCurrency", Group.TRANSACTION, "STRING", "交易币种"),
+            new Path("transaction.beneficiaryBankCountry", Group.TRANSACTION, "STRING", "受益行国家"),
+            new Path("transaction.beneficiaryRegion", Group.TRANSACTION, "STRING", "受益人地区"),
+            new Path("transaction.beneficiaryBankBic", Group.TRANSACTION, "STRING", "受益行 BIC"),
+            new Path("transaction.chargeOption", Group.TRANSACTION, "STRING", "扣费方式"),
+            new Path("transaction.amountUsd", Group.TRANSACTION, "DECIMAL", "本笔金额 USD"),
+            new Path("context.decisionTime", Group.CONTEXT, "DATE", "决策时间"),
+            new Path("context.monthKey", Group.CONTEXT, "STRING", "决策月份 YYYY-MM"),
+            new Path("context.ruleCode", Group.CONTEXT, "STRING", "规则编码"));
+
     private static List<Path> concat(List<Path> head, List<Path> tail) {
         List<Path> all = new ArrayList<>(head);
         all.addAll(tail);
@@ -306,6 +319,17 @@ public final class RuleExecutionContext {
         context.values.put("context.decisionTime", decisionTime);
         context.values.put("context.monthKey", YearMonth.from(decisionTime).toString());
         context.values.put("context.ruleCode", "C1");
+        return context;
+    }
+
+    /** C6 交易限额上下文：values 的键须是 C6_PATHS 里的路径（值可为空）。 */
+    public static RuleExecutionContext c6(Map<String, Object> values, LocalDateTime decisionTime) {
+        if (decisionTime == null) throw new IllegalArgumentException("决策时间不能为空");
+        RuleExecutionContext context = new RuleExecutionContext("C6", C6_PATHS);
+        for (Map.Entry<String, Object> entry : values.entrySet()) context.set(entry.getKey(), entry.getValue());
+        context.values.put("context.decisionTime", decisionTime);
+        context.values.put("context.monthKey", YearMonth.from(decisionTime).toString());
+        context.values.put("context.ruleCode", "C6");
         return context;
     }
 

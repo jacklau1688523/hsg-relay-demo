@@ -6,145 +6,88 @@
     <title>HSG RELAY | C6 交易限额</title>
     <link rel="stylesheet" href="/hsg-style.css">
     <style>
-        .scorecards {
-            display: grid;
-            grid-template-columns:repeat(3, minmax(0, 1fr));
-            gap: 14px;
-            margin-bottom: 18px
-        }
+        .scorecards {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:18px}
+        .scorecard {padding:17px;border:1px solid #dae6f5;border-radius:10px;background:white}
+        .scorecard b {font-size:17px;color:#155fbc;display:block;margin:5px 0}
+        .scorecard span {font-size:12px;color:#708399}
+        .scorecard .mono,.mono {font-family:ui-monospace,Menlo,monospace;font-size:12px}
+        .notice {line-height:1.7}
+        .step {display:flex;gap:10px;padding:12px 0;border-bottom:1px solid #edf1f6;font-size:13px}
+        .step .num {height:23px;min-width:23px;background:#eaf2ff;color:#1760b7;border-radius:50%;text-align:center;line-height:23px;font-weight:700}
+        .step small {display:block;color:#71849c;line-height:1.6;margin-top:5px}
+        .samples {display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+        .toplinks {display:none}
+        .verdict {background:#edf5ff;border:1px solid #c6dbf7;border-radius:9px;padding:16px;margin-bottom:12px}
+        .verdict b {display:block;font-size:22px;color:#155fbc;margin:6px 0}
+        .verdict.fail {background:#fff4f2;border-color:#f3c9c0}
+        .verdict.fail b {color:#bf3b1f}
+        .verdict small {font-size:12px;color:#4f6d8f}
 
-        .scorecard {
-            padding: 17px;
-            border: 1px solid #dae6f5;
-            border-radius: 10px;
-            background: white
-        }
+        /* 状态条 */
+        .statusbar {display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+        .statusbar .kv {font-size:12px;color:#4f6d8f}
+        .statusbar .kv b {color:#172844;font-size:13px}
+        .publishform {display:grid;grid-template-columns:160px 200px minmax(0,1fr) auto;gap:10px;align-items:end;margin-top:12px;padding:12px;border:1px dashed #9fb9dc;border-radius:9px;background:#f8fbff}
+        .publishform .field label {font-size:12px;font-weight:650;display:block;margin-bottom:6px}
 
-        .scorecard b {
-            font-size: 17px;
-            color: #155fbc;
-            display: block;
-            margin: 5px 0
-        }
+        /* 复用 C1 条件编辑器（c1-conditions.js）所需的样式 */
+        .c1-group {border:1px solid #cad9ec;border-radius:9px;padding:14px;margin:12px 0;background:#f8fbff}
+        .c1-group .c1-group {margin-left:16px;background:#fff}
+        .c1-group.is-folded {padding-bottom:8px}
+        .c1-fold {width:30px;height:30px;min-width:30px;padding:0;border:1px solid #cad9ec;border-radius:6px;background:#fff;color:#2361a6;font-size:16px;cursor:pointer;line-height:1}
+        .c1-fold:hover {background:#eaf2ff}
+        .c1-fold-summary {margin:5px 0 2px 38px;color:#61748f;font-size:12px;overflow-wrap:anywhere}
+        .c1-fold-tools {display:flex;gap:8px;justify-content:flex-end;margin:10px 0}
+        .c1-rootbar {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 2px}
+        .c1-root {margin:14px 0;padding:12px 14px;border:1px dashed #9fb9dc;border-radius:11px;background:#fff}
+        .c1-root > .c1-group {margin:8px 0 0}
+        .c1-root-head {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+        .c1-alias {flex:1;min-width:200px;font-weight:700;color:#2361a6;border:1px solid transparent;border-radius:6px;padding:5px 8px;background:#f8fbff}
+        .c1-alias:hover,.c1-alias:focus {border-color:#cad9ec;background:#fff;outline:none}
+        .c1-root-index {font-size:12px;white-space:nowrap}
+        .c1-root-tools {display:inline-flex;gap:6px;flex-wrap:wrap}
+        .c1-mode {display:inline-flex;align-items:center;gap:8px;flex-shrink:0;margin-left:6px}
+        #conditionView.is-preview select:disabled,#conditionView.is-preview input:disabled {opacity:.75;color:inherit}
+        #conditionView.is-preview .c1-fold-tools,#conditionView.is-preview .c1-fold {opacity:1}
+        .c1-join {display:flex;align-items:center;gap:10px;color:#2361a6;font-weight:700;margin:8px 0;font-size:12px}
+        .c1-join select {width:94px;min-width:94px;font-weight:700;color:#2361a6}
+        .c1-paren {color:#2361a6;font-size:20px;font-weight:700;line-height:1}
+        .c1-paren-close {margin-top:8px}
+        #c1Compiled.formatted {white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+        .c1-head,.c1-line {display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}
+        .c1-head strong{flex:1}.c1-head select{width:190px}.c1-line select:first-child{flex:2;min-width:150px}.c1-line select:nth-child(2){flex:1;min-width:100px}.c1-line input,.c1-line select:nth-child(3){flex:1.5;min-width:120px}
+        .c1-kvrow {display:grid;grid-template-columns:minmax(76px,32%) minmax(0,1fr);gap:6px;margin-top:4px;align-items:baseline}
+        .c1-kvrow > div {min-width:0;overflow-wrap:anywhere}
 
-        .scorecard span {
-            font-size: 12px;
-            color: #708399
-        }
-
-        .c6-grid {
-            display: grid;
-            grid-template-columns:minmax(0, 1fr) 390px;
-            gap: 18px
-        }
-
-        .c6-grid > section, .c6-grid > aside {
-            min-width: 0
-        }
-
-        .filterbar {
-            display: flex;
-            gap: 12px;
-            align-items: end;
-            flex-wrap: wrap
-        }
-
-        .filterbar .field {
-            flex: 1;
-            min-width: 120px
-        }
-
-        .rulebar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            flex-wrap: wrap;
-            margin-bottom: 14px
-        }
-
-        .tablewrap {
-            max-height: 420px
-        }
-
-        .notice {
-            line-height: 1.7
-        }
-
-        .step {
-            display: flex;
-            gap: 10px;
-            padding: 12px 0;
-            border-bottom: 1px solid #edf1f6;
-            font-size: 13px
-        }
-
-        .step .num {
-            height: 23px;
-            min-width: 23px;
-            background: #eaf2ff;
-            color: #1760b7;
-            border-radius: 50%;
-            text-align: center;
-            line-height: 23px;
-            font-weight: 700
-        }
-
-        .step small {
-            display: block;
-            color: #71849c;
-            line-height: 1.6;
-            margin-top: 5px
-        }
-
-        .samples {
-            display: flex;
-            gap: 6px;
-            flex-wrap: wrap;
-            margin-top: 10px
-        }
-
-        .row-selected {
-            background: #edf5ff
-        }
-
-        .toplinks {
-            display: none
-        }
-
-        .verdict {
-            background: #edf5ff;
-            border: 1px solid #c6dbf7;
-            border-radius: 9px;
-            padding: 16px;
-            margin-bottom: 12px
-        }
-
-        .verdict b {
-            display: block;
-            font-size: 22px;
-            color: #155fbc;
-            margin: 6px 0
-        }
-
-        .verdict.fail {
-            background: #fff4f2;
-            border-color: #f3c9c0
-        }
-
-        .verdict.fail b {
-            color: #bf3b1f
-        }
-
-        .verdict small {
-            font-size: 12px;
-            color: #4f6d8f
-        }
-
-        .mono {
-            font-family: ui-monospace, Menlo, monospace;
-            font-size: 12px
-        }
+        /* C6 扩展：每条限额规则的适用范围与强制条件标记 */
+        .c6-enabled {display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;white-space:nowrap}
+        .c6-enabled input {width:auto;min-height:0}
+        .c6-ruleid {color:#748298;white-space:nowrap}
+        .c6-scope {flex-basis:100%;border:1px solid #dfe8f4;border-radius:8px;padding:10px 12px;background:#f8fbff;margin-top:4px}
+        .c6-scope-title {font-size:12px;font-weight:700;color:#274369;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+        .c6-scope-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 14px}
+        .c6-sc > label {display:block;font-size:12px;font-weight:650;color:#274369;margin-bottom:5px}
+        .c6-provlist {max-height:96px;overflow:auto;border:1px solid #cdd8e7;border-radius:6px;background:#fff;padding:4px 8px;font-size:12px}
+        .c6-provlist label {display:flex;align-items:center;gap:6px;padding:2px 0;font-weight:400;color:#243b59;margin:0}
+        .c6-provlist input {width:auto;min-height:0;margin:0}
+        .c6-charge {display:inline-flex;align-items:center;gap:4px;margin-right:10px;font-size:12px;color:#243b59;font-weight:400}
+        .c6-charge input {width:auto;min-height:0;margin:0}
+        .c6-mandatory {display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:5px;border:1px solid #f4c37d;background:#fff6e9;color:#9e6c28;white-space:nowrap}
+        .c6-extra {display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:5px;border:1px solid #cdd8e7;background:#f6f8fc;color:#53708e;white-space:nowrap}
+        .c6-errors {max-height:260px;overflow:auto}
+        .c6-errors li {margin:3px 0}
+        .simform {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+        .simform .wide {grid-column:1/-1}
+        .simgrid {display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:18px}
+        .simgrid > section,.simgrid > aside {min-width:0}
+        .c6-verdict {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;font-size:13px}
+        .c6-verdict div {min-width:0;overflow-wrap:anywhere}
+        .c6-verdict .muted {display:block}
+        .c6-verdict b {font-size:14px}
+        .tablewrap {max-height:520px}
+        .kvlist {display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 12px;font-size:13px;margin:0}
+        .kvlist dt {color:#748298}
+        .kvlist dd {margin:0;overflow-wrap:anywhere}
     </style>
 </head>
 <body>
@@ -171,7 +114,6 @@
         <div class="navhead">工具</div>
         <div class="nav" onclick="location.href='/fields.html'">▦ &nbsp; 元数据中心</div>
         <div class="nav" onclick="location.href='/mtd.html'">◷ &nbsp; MTD 模拟数据</div>
-
     </aside>
     <main class="main">
         <div class="top">
@@ -179,124 +121,112 @@
             <div style="font-size:12px;font-weight:400">演示环境 · HKT &nbsp; ◉ ops.demo</div>
         </div>
         <div class="content">
-            <div class="toplinks"><a href="/c3.html">C3 业务覆盖</a><a href="/c7.html">C7 综合成本</a><a
-                    href="/routing.html">全流程 Check</a></div>
+            <div class="toplinks"><a href="/c3.html">C3 业务覆盖</a><a href="/c7.html">C7 综合成本</a><a href="/routing.html">全流程 Check</a></div>
             <div class="heading"><h1>C6 交易限额控制</h1>
-                <div class="muted">数据源为 C3 覆盖行的单笔最大限额、每日最大限额（美元等价）及合作方当日累计交易金额。C6
-                    为过滤器：任一不通过，候选即被剔除并返回原因码。
+                <div class="muted">限额以「条件规则」配置：每条规则 = 适用范围 + 条件树；可按需要组合本笔金额、当日累计及预计累计条件。
+                    C6 为过滤器，不计分：任一条件不通过，候选即被剔除并返回原因码。合作方当日累计来自路由决策台账（按合作方 + 香港业务日）。
                 </div>
             </div>
             <div class="panel" data-check-switch="C6"></div>
             <div class="scorecards">
-                <div class="scorecard"><span>校验 1 · 单笔限额</span><b>本笔 ≤ 单笔最大限额</b><span>不通过返回 <span
-                        class="mono">LIMIT_PER_PAYMENT</span></span></div>
-                <div class="scorecard"><span>校验 2 · 当日累计</span><b>当日累计＋本笔 ≤
-                    每日限额</b><span>不通过返回 <span class="mono">LIMIT_DAILY</span>；两项均校验并留痕</span></div>
-                <div class="scorecard"><span>无覆盖行</span><b>限额不适用</b><span>候选已被 C3 以 <span class="mono">NO_REACH</span> 剔除，C6 不再返回原因码</span>
-                </div>
+                <div class="scorecard"><span>可选条件 · 单笔限额</span><b>本笔金额 USD ≤ 单笔限额</b><span>可配置，命中失败时返回 <span class="mono">LIMIT_PER_PAYMENT</span></span></div>
+                <div class="scorecard"><span>可选条件 · 每日限额</span><b>当日累计 + 本笔 ≤ 每日限额</b><span>可配置，命中失败时返回 <span class="mono">LIMIT_DAILY</span></span></div>
+                <div class="scorecard"><span>无适用规则 / 配置异常</span><b>一律阻断，不默认通过</b><span><span class="mono">LIMIT_CONFIG_MISSING</span> · <span class="mono">LIMIT_CONFIG_CONFLICT</span> · <span class="mono">LIMIT_EVALUATION_ERROR</span></span></div>
             </div>
             <div class="tabs">
-                <button class="tab sel">覆盖行限额与当日累计查询</button>
-                <span class="muted" id="revision" style="align-self:center"></span></div>
+                <button class="tab sel" data-tab="rules">限额规则配置</button>
+                <button class="tab" data-tab="history">历史版本</button>
+                <button class="tab" data-tab="audit">操作审计</button>
+                <button class="tab" data-tab="sim">模拟试算</button>
+            </div>
             <div id="pageError" class="err" role="alert"></div>
-            <div class="c6-grid">
-                <section>
-                    <div class="panel">
-                        <div class="filterbar">
-                            <div class="field"><label for="filterProvider">合作方</label><select
-                                    id="filterProvider"></select></div>
-                            <div class="field"><label for="filterCurrency">币种</label><select
-                                    id="filterCurrency"></select></div>
-                            <button class="btn" id="query">查询</button>
-                            <button class="btn secondary" id="refresh">↻ 刷新</button>
-                        </div>
+
+            <div id="tabRules">
+                <div class="panel">
+                    <div class="statusbar" id="c6Status"><span class="muted">正在读取配置…</span></div>
+                    <div class="actions">
+                        <button type="button" class="btn secondary" id="c6Refresh" onclick="c6RefreshAll()">↻ 刷新</button>
+                        <button type="button" class="btn secondary" onclick="c1CompileCondition()">校验并生成表达式</button>
+                        <button type="button" class="btn secondary" onclick="c6Check()">发布前检查</button>
                     </div>
-                    <div class="panel">
-                        <div class="rulebar"><h2 id="rowCount" style="margin:0">覆盖行限额</h2><span class="muted">限额为美元等价；多条覆盖命中时 C6 取最精确行（与 C3/C5/C6 共用）</span>
-                        </div>
-                        <div class="tablewrap">
-                            <table>
-                                <thead>
-                                <tr>
-                                    <th>覆盖行</th>
-                                    <th>合作方 / 币种</th>
-                                    <th>国家 · 地区 · 银行</th>
-                                    <th>单笔最大限额 USD</th>
-                                    <th>每日最大限额 USD</th>
-                                    <th>状态</th>
-                                    <th>操作</th>
-                                </tr>
-                                </thead>
-                                <tbody id="rows"></tbody>
-                            </table>
-                        </div>
-                        <div class="notice">限额配置在覆盖行（BRD 9.2）上，与 C3 业务覆盖、C5
-                            截单参数共用同一行数据；此处仅供查询；两项限额在合作方详情的“交易限额”页签维护。
-                        </div>
+                    <div id="c6Migration" class="notice"></div>
+                    <div class="publishform">
+                        <div class="field"><label for="c6Operator">操作人（保存 / 发布必填）</label><input id="c6Operator" maxlength="64" placeholder="如 ops.demo"></div>
+                        <div class="field"><label for="c6EffectiveFrom">生效时间（HKT，留空 = 立即）</label><input id="c6EffectiveFrom" type="datetime-local"></div>
+                        <div class="field"><label for="c6Note">版本说明</label><input id="c6Note" maxlength="500" placeholder="如：收紧 PROV-GD 广东地区单笔限额"></div>
+                        <button type="button" class="btn" id="c6Publish" onclick="c6Publish()">发布为新版本</button>
                     </div>
-                    <div class="panel">
-                        <div class="rulebar"><h2 style="margin:0">合作方当日累计</h2><span class="muted">金额为 USD 等价；未配置按 0 计算</span></div>
-                        <div class="tablewrap"><table><thead><tr><th>合作方</th><th>当日累计 USD</th><th>来源</th><th>维护入口</th></tr></thead><tbody id="todayRows"></tbody></table></div>
-                        <div class="notice">当日累计不含本笔自身；实际环境由交易统计回填。此处查询演示快照，维护请到合作方详情的“交易限额”页签。</div>
-                    </div>
+                    <div class="muted" style="margin-top:8px">发布 = 把当前已保存的草稿固化为新版本（只增不改）。发布前检查规则结构及同精度范围冲突；生效时间不能早于上一版本的发布时间。发布后路由引擎立即改用已发布的 C6 规则，旧覆盖行上的限额不再参与判定（数据保留）。</div>
+                </div>
+                <section id="conditionView" class="panel">
+                    <div class="rowbetween"><div><h2>限额规则（每个根条件组 = 一条独立规则）</h2><div class="muted">规则之间没有 AND / OR：先按适用范围选出最精确的一条（精确地区 ＞ 精确国家 ＞ 指定 BIC ＞ 精确币种），再执行它的条件树。合作方留空表示全部合作方；条件组可使用 AND / OR，只有整棵条件树不匹配时才剔除候选。</div></div>
+                        <span class="c1-mode"><span id="c1ModeBadge" class="badge pending">预览</span><button id="c1EditButton" type="button" class="btn" onclick="c1StartEditing()">✎ 编辑</button><button id="c1CancelButton" type="button" class="btn secondary" onclick="c1CancelEditing()" hidden>取消</button></span></div>
+                    <div id="c1ConditionArea"><div class="c1-fold-tools"><button type="button" class="btn secondary tiny" onclick="c1FoldAll(true)">全部收起</button><button type="button" class="btn secondary tiny" onclick="c1FoldAll(false)">全部展开</button></div><div id="c1ConditionTree"></div><div id="c1Compiled" class="code" style="margin-top:10px">点击「校验并生成表达式」查看</div></div>
+                    <div id="c1ConditionError" class="err"></div><div id="c1ConditionGood" class="good"></div>
+                    <ul id="c6CheckErrors" class="err c6-errors" style="padding-left:18px"></ul>
+                    <div class="actions" style="justify-content:flex-end;margin-top:22px"><button id="c1SaveButton" type="button" class="btn" onclick="c1SaveCondition()" disabled>保存草稿</button></div>
+                    <input id="c1AppetiteCheckEnabled" type="checkbox" checked disabled hidden>
                 </section>
-                <aside class="rightPanel">
-                    <div class="panel">
-                        <div class="ptitle">C6 限额模拟</div>
-                        <form id="simForm">
-                            <div class="layout2">
-                                <div class="field wide" style="grid-column:1 / -1"><label for="simProvider">合作方
-                                    *</label><select id="simProvider"></select></div>
-                                <div class="field"><label for="simCurrency">交易币种 *</label><select
-                                        id="simCurrency"></select></div>
-                                <div class="field"><label for="simAmount">交易金额 *</label><input id="simAmount"
-                                                                                                   type="number" min="0"
-                                                                                                   step="0.01" required>
+            </div>
+
+            <div id="tabHistory" class="hidden">
+                <div class="panel">
+                    <div class="rowbetween"><h2 style="margin:0">已发布版本</h2><button type="button" class="btn secondary tiny" onclick="c6HistoryTabShown()">↻ 刷新</button></div>
+                    <div class="tablewrap"><table><thead><tr><th>版本</th><th>生效时间</th><th>发布时间</th><th>发布人</th><th>说明</th><th>规则数</th><th></th></tr></thead><tbody id="c6HistoryRows"></tbody></table></div>
+                    <div id="c6VersionDetail"></div>
+                </div>
+            </div>
+
+            <div id="tabAudit" class="hidden">
+                <div class="panel">
+                    <div class="rowbetween"><h2 style="margin:0">操作审计</h2><button type="button" class="btn secondary tiny" onclick="c6AuditTabShown()">↻ 刷新</button></div>
+                    <div class="tablewrap"><table><thead><tr><th>时间</th><th>操作</th><th>操作人</th><th>变更前</th><th>变更后</th></tr></thead><tbody id="c6AuditRows"></tbody></table></div>
+                </div>
+            </div>
+
+            <div id="tabSim" class="hidden">
+                <div class="simgrid">
+                    <section>
+                        <div class="panel">
+                            <h2>模拟试算（FILTER，不计分）</h2>
+                            <form id="simForm" class="simform">
+                                <div class="field"><label for="simProvider">合作方 *</label><select id="simProvider" required></select></div>
+                                <div class="field"><label for="simCurrency">交易币种 *</label><select id="simCurrency" required></select></div>
+                                <div class="field"><label for="simAmount">交易金额（原币）</label><input id="simAmount" type="number" step="any" min="0" placeholder="如 1000000"></div>
+                                <div class="field"><label for="simAmountUsd">本笔美元等价金额 USD（填了优先用它）</label><input id="simAmountUsd" type="number" step="any" min="0" placeholder="留空则按汇率折算"></div>
+                                <div class="field"><label for="simCountry">受益行国家</label><input id="simCountry" list="c6Countries" placeholder="如 CN"></div>
+                                <div class="field"><label for="simRegion">受益人地区</label><input id="simRegion" placeholder="如 CN-GD"></div>
+                                <div class="field"><label for="simBic">受益行 BIC</label><input id="simBic" placeholder="如 ICBKCNBJBJA"></div>
+                                <div class="field"><label for="simCharge">扣费方式</label><select id="simCharge"><option value="OUR">OUR</option><option value="SHA" selected>SHA</option><option value="BEN">BEN</option></select></div>
+                                <div class="field"><label for="simToday">当日累计 USD（模拟值，可选）</label><input id="simToday" type="number" step="any" min="0" placeholder="留空 = 读台账真实累计"></div>
+                                <div class="field"><label for="simAt">决策时间（HKT，可选）</label><input id="simAt" type="datetime-local"></div>
+                                <div class="field"><label for="simVersion">指定版本回放（可选）</label><input id="simVersion" type="number" min="1" placeholder="留空 = 决策时间生效的版本"></div>
+                                <div class="wide samples">
+                                    <button type="button" class="btn secondary tiny" data-sample="pass">通过</button>
+                                    <button type="button" class="btn secondary tiny" data-sample="per">单笔超限</button>
+                                    <button type="button" class="btn secondary tiny" data-sample="daily">当日超限（模拟累计）</button>
+                                    <button type="button" class="btn secondary tiny" data-sample="missing">无适用规则</button>
+                                    <button type="button" class="btn secondary tiny" data-sample="gd">广东精确规则</button>
                                 </div>
-                                <div class="field"><label for="simCountry">受益行国家 *</label><input id="simCountry"
-                                                                                                      value="US"
-                                                                                                      maxlength="2"
-                                                                                                      required></div>
-                                <div class="field"><label for="simRegion">受益人地区</label><input id="simRegion"
-                                                                                                   placeholder="如 CN-GD，可留空">
-                                </div>
-                                <div class="field wide" style="grid-column:1 / -1"><label for="simBic">受益行 BIC
-                                    *</label><input id="simBic" value="CHASUS33" required></div>
-                                <div class="field"><label for="simCharge">扣费方式 *</label><select id="simCharge">
-                                    <option>SHA</option>
-                                    <option>OUR</option>
-                                    <option>BEN</option>
-                                </select></div>
-                                <div class="field"><label for="simToday">当日累计 USD（留空用已保存）</label><input
-                                        id="simToday" type="number" min="0" step="0.01" placeholder="留空用已保存值">
-                                </div>
-                            </div>
-                            <div class="notice">先按 C3
-                                规则选中最精确覆盖行，再校验单笔与当日限额；填写「当日累计」仅覆盖本次试算，不会保存。
-                            </div>
-                            <div class="samples">
-                                <button type="button" class="btn secondary tiny" data-sample="pass">示例：通过</button>
-                                <button type="button" class="btn secondary tiny" data-sample="per">单笔超限</button>
-                                <button type="button" class="btn secondary tiny" data-sample="daily">当日超限</button>
-                                <button type="button" class="btn secondary tiny" data-sample="noreach">NO_REACH</button>
-                            </div>
-                            <button class="btn" id="simulate" type="submit" style="width:100%;margin-top:15px">▶
-                                执行限额校验
-                            </button>
-                        </form>
-                    </div>
-                    <div class="panel">
-                        <div id="simResult" class="notice" role="status">
-                            填写交易后点击「执行限额校验」，查看覆盖行选择、美元等价换算与两项限额判定依据。
+                                <div class="wide"><button class="btn" id="simulate" type="submit" style="width:100%">▶ 执行限额校验</button></div>
+                            </form>
+                            <datalist id="c6Countries"><option value="CN"></option><option value="HK"></option><option value="US"></option><option value="GB"></option><option value="SG"></option><option value="AU"></option><option value="KG"></option></datalist>
                         </div>
-                    </div>
-                </aside>
+                    </section>
+                    <aside>
+                        <div class="panel">
+                            <div id="simResult" class="notice" role="status">填写交易后点击「执行限额校验」，查看选中的规则、美元等价换算、当日累计与两项限额判定依据。模拟不写台账、不预占额度。</div>
+                        </div>
+                    </aside>
+                </div>
             </div>
             <div class="footer">HSG RELAY · C6 交易限额控制 · 演示环境</div>
         </div>
     </main>
 </div>
+<script src="/operator-labels.js"></script>
 <script src="/c6.js"></script>
+<script src="/c1-conditions.js"></script>
 <script src="/check-switch.js"></script>
 </body>
 </html>

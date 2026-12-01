@@ -39,16 +39,20 @@ public class RoutingService {
     private final C9ScoreService c9Scoring;
     private final CommercialMtdService c9Mtd;
     private final com.hsg.relay.service.ScoreRuleService scoreRules;
+    // C6 限额规则（已发布版本的执行器）。C6RuleService 依赖本服务读路由配置，这里延迟注入避免构造环
+    private final C6RuleService c6Rules;
 
     public RoutingService(RoutingDocumentRepository d, ObjectMapper j, ProviderRepository p, ClientProfileRepository cl, RuleAuditRepository a, C1Service c1, C2Service c2, C3ConditionService c3Conditions,
                           C5ScoreService c5Scoring, RouteRankingService ranking,
                           com.hsg.relay.service.CheckSwitchService checkSwitches,
-                          C4DecisionService c4Decision, NostroPositionService nostroPositions, C8ScoreService c8Scoring, C9ScoreService c9Scoring, CommercialMtdService c9Mtd, com.hsg.relay.service.ScoreRuleService scoreRules) {
+                          C4DecisionService c4Decision, NostroPositionService nostroPositions, C8ScoreService c8Scoring, C9ScoreService c9Scoring, CommercialMtdService c9Mtd, com.hsg.relay.service.ScoreRuleService scoreRules,
+                          @org.springframework.context.annotation.Lazy C6RuleService c6Rules) {
         docs = d;
         this.c8Scoring = c8Scoring;
         this.c9Scoring = c9Scoring;
         this.c9Mtd = c9Mtd;
         this.scoreRules = scoreRules;
+        this.c6Rules = c6Rules;
         json = j;
         providers = p;
         clients = cl;
@@ -322,6 +326,8 @@ public class RoutingService {
         var frozenNostro = nostroPositions.decisionView();
         // C9：同一笔决策只读一次决策台账、只取一次生效版本；每个合作方的履约进度在同一时间点解析并缓存在本次决策内
         var c9Stats = c9Mtd.snapshot(now);
+        // C6：同一笔决策只取一次生效版本；没有已发布版本（尚未切换）时沿用旧覆盖行限额
+        var c6Version = checkSwitches.enabled("C6") ? c6Rules.effectiveAt(now.toLocalDateTime()) : null;
         var c9Rule = scoreRules.effectiveAt(C9ScoreService.RULE_CODE, now.toLocalDateTime());
         Map<String, ScoreResult> c9Cache = new HashMap<>();   // 同一合作方多个候选（换汇渠道）共用一次解析与评分
         List<Candidate> all = new ArrayList<>();
@@ -359,8 +365,15 @@ public class RoutingService {
                         frozenNostro, cfg.balances(), now.toOffsetDateTime());
                 check(c, "C4", c4.reasonCode() == null ? List.of() : List.of(c4.reasonCode()), c4);
                 if (checkSwitches.enabled("C6")) {
-                    var c6 = reach == null ? null : C6Calculator.check(reach, usd, cfg.todayUsd().getOrDefault(p.code, BigDecimal.ZERO));
-                    check(c, "C6", reach == null ? List.of() : c6.reasons(), reach == null ? "无覆盖行，限额不适用" : c6);
+                    if (c6Version != null) {
+                        // 新 C6：限额来自已发布的 C6 规则（与 C3 覆盖行无关）；当日累计来自决策台账（按合作方 + 香港业务日，剔除本笔自身）
+                        var usage = c9Stats.dayToDate(p.code, now.toLocalDate(), now, r.paymentId());
+                        var c6 = c6Rules.evaluate(c6Version, new C6RuleService.Txn(p.code, r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), r.beneficiaryBankBic(), r.chargeOption(), usd), usage, now.toLocalDateTime());
+                        check(c, "C6", c6.passed() ? List.of() : c6.reasons(), c6);
+                    } else {
+                        var c6 = reach == null ? null : C6Calculator.check(reach, usd, cfg.todayUsd().getOrDefault(p.code, BigDecimal.ZERO));
+                        check(c, "C6", reach == null ? List.of() : c6.reasons(), reach == null ? "无覆盖行，限额不适用" : c6);
+                    }
                 } else check(c, "C6", List.of(), "SKIPPED：C6 校验开关已关闭");
                 var c10 = C10Calculator.check(venue, "TREASURY".equals(venue) ? "TREASURY" : p.code, r.debitCurrency(), r.paymentCurrency(), cfg.fxWindows(), usd, now, cfg);
                 c.nextFxWindow = c10.nextWindow();

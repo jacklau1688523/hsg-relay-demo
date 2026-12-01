@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.math.MathContext;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -47,14 +48,49 @@ public class CommercialMtdService {
         private final Map<String, Map<String, List<Entry>>> byProvider;   // provider → month → entries
         private final ZonedDateTime loadedAt;
         private final int decisions, routed, deduped, undated;
+        // 每个交易（paymentId）最晚一次决策是否仍为 ROUTE：之后被改判为 REFER / 失败的交易不再占用当日额度（视为释放）
+        private final Map<String, ZonedDateTime> latestRoutedAt;
 
-        private Snapshot(Map<String, Map<String, List<Entry>>> byProvider, ZonedDateTime loadedAt, int decisions, int routed, int deduped, int undated) {
+        private Snapshot(Map<String, Map<String, List<Entry>>> byProvider, ZonedDateTime loadedAt, int decisions, int routed, int deduped, int undated,
+                         Map<String, ZonedDateTime> latestRoutedAt) {
             this.byProvider = byProvider;
             this.loadedAt = loadedAt;
             this.decisions = decisions;
             this.routed = routed;
             this.deduped = deduped;
             this.undated = undated;
+            this.latestRoutedAt = latestRoutedAt;
+        }
+
+        /** 一个合作方一个香港业务日的累计。 */
+        public record DailyUsage(String providerCode, LocalDate businessDate, BigDecimal todayUsedUsd, long transactionCount,
+                                 ZonedDateTime cutoff, String source) {
+        }
+
+        /**
+         * C6 当日累计（USD 等价）：合作方 + 香港业务日；只计决策时间 ≤ decisionTime 的 ROUTE 决策；同一 paymentId 只算一笔
+         * （最晚一次决策不是 ROUTE 的不计入）；excludePaymentId 是正在评估的这笔交易（重算路由时本笔自身不计入累计，否则预计累计会重复加一次）。
+         * 不含本笔自身；读取失败在 snapshot() 阶段已抛异常，这里没有记录就是真实的 0。
+         */
+        public DailyUsage dayToDate(String providerCode, LocalDate businessDate, ZonedDateTime decisionTime, String excludePaymentId) {
+            if (decisionTime == null) throw new IllegalArgumentException("决策时间必填");
+            LocalDate date = businessDate == null ? decisionTime.withZoneSameInstant(HKT).toLocalDate() : businessDate;
+            Map<String, List<Entry>> months = byProvider.get(providerCode);
+            long count = 0;
+            BigDecimal amount = BigDecimal.ZERO;
+            if (months != null) {
+                for (Entry e : months.getOrDefault(String.format("%04d-%02d", date.getYear(), date.getMonthValue()), List.of())) {
+                    if (!e.at().withZoneSameInstant(HKT).toLocalDate().equals(date)) continue;
+                    if (e.at().isAfter(decisionTime)) continue;
+                    if (excludePaymentId != null && !excludePaymentId.isBlank() && excludePaymentId.equals(e.key())) continue;
+                    ZonedDateTime routedAt = latestRoutedAt.get(e.key());
+                    if (routedAt == null || routedAt.isBefore(e.at())) continue;   // 最晚一次决策已不是 ROUTE：额度已释放
+                    count++;
+                    amount = amount.add(e.amountUsd());
+                }
+            }
+            String source = "路由决策台账（" + date + "，" + count + " 笔，截止 " + decisionTime.withZoneSameInstant(HKT).toLocalDateTime() + " HKT）" + sourceNote();
+            return new DailyUsage(providerCode, date, amount, count, decisionTime, source);
         }
 
         /** 无法归月的旧记录条数（未计入统计，在来源说明里明示，不静默丢弃）。 */
@@ -132,6 +168,7 @@ public class CommercialMtdService {
         }
         // 去重：同一 key（paymentId，缺失时用决策号）只保留决策时间最晚的一条
         Map<String, Entry> latest = new HashMap<>();
+        Map<String, ZonedDateTime> latestOutcome = new HashMap<>();
         Map<String, JsonNode> requests = new HashMap<>();
         int routed = 0, nonRouted = 0, undated = 0;
         for (RoutingDocument d : all) {
@@ -147,7 +184,18 @@ public class CommercialMtdService {
             if (response.isMissingNode() || !response.isObject())
                 throw new IllegalStateException("MTD 读取失败：决策记录 " + d.id + " 缺少决策结果");
             String decisionId = response.path("decisionId").asText(d.id.substring(DECISION_PREFIX.length()));
-            if (!"ROUTE".equals(response.path("result").asText())) { nonRouted++; continue; }
+            boolean routedDecision = "ROUTE".equals(response.path("result").asText());
+            String paymentId = request.path("paymentId").asText("");
+            String key = paymentId.isBlank() ? "DECISION:" + decisionId : paymentId;
+            if (!routedDecision) {
+                nonRouted++;
+                // 非 ROUTE 的决策也记录时间：同一笔交易之后被改判为 REFER / 失败时，之前的路由不再计入当日额度
+                String outcomeText = request.path("at").asText(null);
+                if (outcomeText == null || outcomeText.isBlank()) outcomeText = root.path("decisionTime").asText(null);
+                if (outcomeText != null && !outcomeText.isBlank())
+                    latestOutcome.merge(key, decisionTime(outcomeText, decisionId), (a, b) -> a.isAfter(b) ? a : b);
+                continue;
+            }
             // 决策时间：优先请求里的 at（可能为空），其次台账记录的 decisionTime（服务端实际使用的时间）
             String text = request.path("at").asText(null);
             if (text == null || text.isBlank()) text = root.path("decisionTime").asText(null);
@@ -157,8 +205,6 @@ public class CommercialMtdService {
             if (provider == null || provider.isBlank())
                 throw new IllegalStateException("MTD 读取失败：决策记录 " + decisionId + " 结果为 ROUTE 但没有选定合作方");
             routed++;
-            String paymentId = request.path("paymentId").asText("");
-            String key = paymentId.isBlank() ? "DECISION:" + decisionId : paymentId;
             requests.put(key, request);
             Entry entry = new Entry(key, at, amountUsd(response), provider);
             Entry previous = latest.get(key);
@@ -173,7 +219,11 @@ public class CommercialMtdService {
             byProvider.computeIfAbsent(e.provider(), x -> new TreeMap<>())
                     .computeIfAbsent(monthKey(e.at()), x -> new ArrayList<>()).add(new Entry(e.key(), e.at(), amount, e.provider()));
         }
-        return new Snapshot(snapshotView(byProvider), decisionTime, all.size(), routed, all.size() - latest.size() - nonRouted, undated);
+        // 只保留「最晚一次决策仍是 ROUTE」的交易；不删除快照里的其它条目，由 dayToDate 按 latestRoutedAt 判断（monthToDate 口径不变）
+        Map<String, ZonedDateTime> latestRouted = new HashMap<>();
+        for (Entry e : latest.values())
+            if (!latestOutcome.containsKey(e.key()) || latestOutcome.get(e.key()).isBefore(e.at())) latestRouted.put(e.key(), e.at());
+        return new Snapshot(snapshotView(byProvider), decisionTime, all.size(), routed, all.size() - latest.size() - nonRouted, undated, latestRouted);
     }
 
     /** 只读视图：内层清单复制为不可变。 */

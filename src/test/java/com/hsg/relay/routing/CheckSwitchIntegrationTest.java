@@ -23,11 +23,12 @@ class CheckSwitchIntegrationTest {
     @Autowired C2Service c2;
     @Autowired C3Service c3;
     @Autowired C4Service c4;
-    @Autowired C6Service c6;
+    @Autowired RoutingService routing;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
     @Autowired C10Service c10;
 
     @Test
-    void eachSavedSwitchSkipsItsStandaloneSimulation() {
+    void eachSavedSwitchSkipsItsStandaloneSimulation() throws Exception {
         for (String code : List.of("C1", "C2", "C3", "C4", "C6", "C10")) {
             assertThat(controller.get(code).enabled()).isTrue();
             assertThat(controller.save(code, new CheckSwitchController.Input(false)).enabled()).isFalse();
@@ -37,7 +38,14 @@ class CheckSwitchIntegrationTest {
         assertThat(c2.simulate(new C2Service.Simulation("PROV-HO", "USD", "USD", "KG", "KG", null, "HK", "HK", null, null, List.of())).reasonCode()).isEqualTo("SKIPPED");
         assertThat(c3.simulate(new C3Matcher.Input("PROV-HO", "USD", "KG", null, "CHASUS33", "SHA")).reasonCode()).isEqualTo("SKIPPED");
         assertThat(c4.simulate(new C4Service.Input("PROV-HO", "USD", "USD", BigDecimal.TEN, null)).status()).isEqualTo("SKIPPED");
-        assertThat(c6.simulate(new C6Service.Input("PROV-HO", "USD", BigDecimal.TEN, "KG", null, "CHASUS33", "SHA", null, null)).status()).isEqualTo("SKIPPED");
+        // C6 开关关闭：路由引擎跳过交易限额校验（无论走旧覆盖行限额还是已发布的 C6 规则）
+        var req = json.readTree("""
+                {"paymentId":"C6-SWITCH","clientId":"C10002","debitCurrency":"USD","paymentCurrency":"USD","amount":10000,
+                "beneficiaryBankCountry":"US","beneficiaryAddressCountry":"US","beneficiaryBankBic":"CHASUS33","chargeOption":"SHA",
+                "orderingCountry":"HK","clientCountry":"HK","directorUboNationalities":[],"paymentType":"TRADE","clientSegment":"STANDARD"}
+                """);
+        var result = routing.simulate(json.convertValue(req, RoutingService.Request.class));
+        assertThat(result.candidates()).allSatisfy(c -> assertThat(c.checks.stream().filter(x -> x.code().equals("C6")).findFirst().orElseThrow().reasons()).isEmpty());
         assertThat(c10.simulate(new C10Service.Input("USD", "USD", BigDecimal.TEN, null)).status()).isEqualTo("SKIPPED");
     }
 }

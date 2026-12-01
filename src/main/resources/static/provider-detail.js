@@ -1,10 +1,11 @@
 'use strict';
 // 合作方详情：/provider-detail.html?code=合作方编码[&tab=appetites|usage|exclusions|approvals|restrictions|audit]
+// 交易限额（原 tab=limits）已改为按条件规则在 C6 页面维护（/c6.html），这里不再提供按覆盖行维护限额与当日累计的入口；旧链接跳转到 C6。
 // 基础资料只读；准入规则、MTD、客户排除和个案审批在本页按合作方管理。
 const state = {view: null, tags: [], tab: 'base', request: 0};
 const params = new URLSearchParams(location.search);
 const code = params.get('code');
-const TABS = ['base', 'appetites', 'usage', 'balances', 'limits', 'fees', 'agreements', 'schedules', 'exclusions', 'approvals', 'audit'];
+const TABS = ['base', 'appetites', 'usage', 'balances', 'fees', 'agreements', 'schedules', 'exclusions', 'approvals', 'audit'];
 
 function pretty(text) {
     try {
@@ -279,7 +280,7 @@ function renderReaches(data) {
     const rows = data.rows.filter(item => item.reach.provider === code);
     $('reachesView').innerHTML = `<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 业务覆盖</h2><div class="muted">配置版本 ${data.revision} · ${rows.length} 条覆盖行</div></div><button type="button" class="btn" data-reach-new>＋ 新增覆盖行</button></div>`
       + `<div class="tablewrap"><table><thead><tr><th>行号</th><th>币种</th><th>国家 / 地区</th><th>银行范围</th><th>扣费方式</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows.map(({index,reach:r})=>`<tr><td>#${index+1}</td><td>${esc(r.currency)}</td><td>${esc(r.country)} / ${esc(r.region)}</td><td>${r.bics.length?`LIST<br>${esc(r.bics.join(', '))}`:'ALL'}</td><td>${esc(r.charges.join(' / '))}</td><td><span class="badge ${r.enabled===false?'pending':'pass'}">${r.enabled===false?'停用':'启用'}</span></td><td><button type="button" class="btn secondary tiny" data-reach-edit="${index}">编辑</button> <button type="button" class="btn secondary tiny" data-reach-toggle="${index}">${r.enabled===false?'启用':'停用'}</button> <button type="button" class="btn secondary tiny" data-reach-delete="${index}">删除</button></td></tr>`).join('')||'<tr><td colspan="7">该合作方暂无覆盖行。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">地区填 ALL 可匹配未提供地区的交易；银行范围选 LIST 时须填写 BIC 前 8 位。C3 按地区、国家、银行范围选取最精确行。覆盖行同时承载 C5 截单日历和 C6 限额参数。</div><div id="reachPageGood" class="good" role="status">${esc(reachGood)}</div><div id="reachPageError" class="err" role="alert"></div><div id="reachFormPanel"></div>`;
+      + `<div class="notice">地区填 ALL 可匹配未提供地区的交易；银行范围选 LIST 时须填写 BIC 前 8 位。C3 按地区、国家、银行范围选取最精确行。覆盖行同时承载 C5 截单日历；交易限额已在 C6 页面按条件规则独立配置。</div><div id="reachPageGood" class="good" role="status">${esc(reachGood)}</div><div id="reachPageError" class="err" role="alert"></div><div id="reachFormPanel"></div>`;
     prepareTabEditor('reachesView', 'reachFormPanel', '业务覆盖');
 }
 function renderReachForm(entry = null) {
@@ -309,37 +310,6 @@ async function deleteReach(index, entry) {
         return api('/routing/config',{method:'PUT',body:JSON.stringify(current)});
     }
 }
-let limitListing = null, limitGood = '';
-const limitMoney = value => Number(value ?? 0).toLocaleString('en-US',{maximumFractionDigits:2});
-function renderLimits(data) {
-    limitListing = data;
-    const rows=data.rows.filter(item=>item.reach.provider===code);
-    const hasToday=Object.prototype.hasOwnProperty.call(data.todayUsd,code);
-    $('limitsView').innerHTML=`<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 覆盖行限额与当日累计</h2><div class="muted">配置版本 ${data.revision} · ${rows.length} 条覆盖行</div></div><button type="button" class="btn" data-limit-new>＋ 新增覆盖行</button></div>`
-      + `<div class="tablewrap"><table><thead><tr><th>覆盖行</th><th>币种 / 国家 / 地区</th><th>单笔最大限额 USD</th><th>每日最大限额 USD</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows.map(({index,reach:r})=>`<tr><td>#${index+1}</td><td>${esc(r.currency)} / ${esc(r.country)} / ${esc(r.region)} · ${r.bics.length?'LIST':'ALL'}</td><td>${esc(limitMoney(r.perPaymentUsd))}</td><td>${esc(limitMoney(r.dailyUsd))}</td><td>${r.enabled===false?'停用':'启用'}</td><td><button type="button" class="btn secondary tiny" data-limit-edit="${index}">编辑限额</button> <button type="button" class="btn secondary tiny" data-limit-delete="${index}">删除覆盖行</button></td></tr>`).join('')||'<tr><td colspan="6">该合作方暂无覆盖行，请先新增。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">限额保存在业务覆盖行中。新增或删除覆盖行会同时影响 C3 覆盖判断和 C5 截单配置；修改两项限额不会影响覆盖条件。</div><div id="limitFormPanel"></div>`
-      + `<div class="panel" style="background:#f8fbff;margin-top:16px"><div class="rulebar"><h2 style="margin:0">当日累计交易金额 · USD</h2><span class="badge ${hasToday?'pass':'pending'}">${hasToday?'已配置':'未配置，按 0 计算'}</span></div><div class="muted">当前值：${esc(limitMoney(data.todayUsd[code]??0))} USD。香港当日已路由金额的演示快照；重算时不含本笔自身。</div><button type="button" class="btn secondary tiny" data-today-edit>调整当日累计</button><form id="providerTodayForm" class="layout3" style="margin-top:12px" novalidate><div class="field"><label>当日累计金额 USD *</label><input name="todayUsd" type="number" min="0" step="0.01" value="${esc(data.todayUsd[code]??0)}" required></div><div class="actions" style="align-items:end"><button type="submit" class="btn">保存当日累计</button>${hasToday?'<button type="button" class="btn secondary" data-today-delete>删除累计记录</button>':''}</div></form><div id="todayPageError" class="err" role="alert"></div></div>`
-      + `<div id="limitPageGood" class="good" role="status">${esc(limitGood)}</div><div id="limitPageError" class="err" role="alert"></div>`;
-    prepareTabEditor('limitsView', 'limitFormPanel', '交易限额');
-    prepareTabEditor('limitsView', 'providerTodayForm', '当日累计');
-    $('providerTodayForm').append($('todayPageError'));
-}
-function renderLimitForm(entry) {
-    const r=entry.reach;
-    $('limitFormPanel').dataset.index=entry.index;
-    $('limitFormPanel').innerHTML=`<form id="providerLimitForm" class="panel" style="background:#f8fbff;margin-top:16px" novalidate><h2 style="margin:0 0 12px">覆盖行 #${entry.index+1} · ${esc(r.currency)} / ${esc(r.country)} / ${esc(r.region)}</h2><div class="layout3"><div class="field"><label>单笔最大限额 USD *</label><input name="perPaymentUsd" type="number" min="0" step="0.01" value="${esc(r.perPaymentUsd)}" required></div><div class="field"><label>每日最大限额 USD *</label><input name="dailyUsd" type="number" min="0" step="0.01" value="${esc(r.dailyUsd)}" required></div></div><div id="limitFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存限额</button><button type="button" class="btn secondary" data-limit-cancel>取消</button></div></form>`;
-    openTabEditor('limitFormPanel');
-}
-async function deleteTodaySnapshot() {
-    try{return await api(`/c6/today/${encodeURIComponent(code)}/delete`,{method:'POST',body:JSON.stringify({revision:limitListing.revision})});}
-    catch(error){
-        if(error.message!=='Not Found')throw error;
-        const current=await api('/routing/config');
-        if(current.revision!==limitListing.revision)throw new Error('配置已更新，请刷新后重试');
-        delete current.config.todayUsd[code];
-        return api('/routing/config',{method:'PUT',body:JSON.stringify(current)});
-    }
-}
 let scheduleDraft = null;
 const schedulePad = n => String(n).padStart(2,'0');
 function scheduleCalendarMarkup() {
@@ -366,7 +336,7 @@ function renderSchedules(data) {
     const rows = data.rows.filter(item => item.reach.provider === code);
     $('schedulesView').innerHTML = `<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 截单与工作日日历</h2><div class="muted">配置版本 ${data.revision} · 每条 C3 覆盖行独立维护</div></div><button type="button" class="btn" data-schedule-new>＋ 新增截单与日历</button></div>`
       + `<div class="tablewrap"><table><thead><tr><th>覆盖行</th><th>币种 / 国家 / 地区</th><th>截单 / 时区</th><th>偏移工作日</th><th>节假日日历</th><th>操作</th></tr></thead><tbody>${rows.map(({index,reach:r})=>`<tr><td>#${index+1}</td><td>${esc(r.currency)} / ${esc(r.country)} / ${esc(r.region)}</td><td>${esc(r.cutoff)}<br>${esc(r.zone)}</td><td>+${esc(r.offsetDays)}</td><td>${r.holidays.length||(r.annualHolidays||[]).length?`<details><summary>${r.holidays.length} 个指定日期 · ${(r.annualHolidays||[]).length} 个每年重复</summary>${r.holidays.map(day=>`<div>${esc(day)}</div>`).join('')}${(r.annualHolidays||[]).map(day=>`<div>每年 ${esc(day)}</div>`).join('')}</details>`:'仅周末'}</td><td><button type="button" class="btn secondary tiny" data-schedule-edit="${index}">维护</button> <button type="button" class="btn secondary tiny" data-schedule-delete="${index}">删除</button></td></tr>`).join('')||'<tr><td colspan="6">该合作方暂无截单与日历配置，可点击右上角新增。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">截单与日历存储在 C3 业务覆盖行中。新增会同时创建覆盖行和默认限额；删除会一并删除该行的 C3 覆盖与 C6 限额，操作前会再次确认。</div><div id="schedulePageGood" class="good" role="status">${esc(scheduleGood)}</div><div id="schedulePageError" class="err" role="alert"></div><div id="scheduleFormPanel"></div>`;
+      + `<div class="notice">截单与日历存储在 C3 业务覆盖行中。新增会同时创建一条 C3 覆盖行；删除会一并删除该行的 C3 覆盖，操作前会再次确认。交易限额已改为在 C6 页面按规则配置，与覆盖行相互独立。</div><div id="schedulePageGood" class="good" role="status">${esc(scheduleGood)}</div><div id="schedulePageError" class="err" role="alert"></div><div id="scheduleFormPanel"></div>`;
     prepareTabEditor('schedulesView', 'scheduleFormPanel', '截单与工作日日历');
 }
 function renderScheduleForm(entry = null) {
@@ -374,7 +344,7 @@ function renderScheduleForm(entry = null) {
     const currencies=[...new Set([...(scheduleListing?.currencies||[]),r.currency])].filter(Boolean).sort();
     // 新增和编辑用同一组字段：新增用业务默认值，编辑回显已有数据。只有版本号、创建信息等管理字段不在表单里。
     const isNew=!entry,bankScope=r.bics?.length?'LIST':'ALL';
-    const createFields=`<div class="notice">${isNew?'新增截单日历会同时创建一条 C3 业务覆盖行（含默认限额）。请填写该行的匹配范围。':'覆盖行的匹配范围、限额、扣费方式和截单日历都可以在这里修改。'}</div><div class="layout3"><div class="field"><label>交易币种 *</label><input name="currency" list="scheduleCurrencyOptions" value="${esc(r.currency)}" maxlength="3" required autocomplete="off"><datalist id="scheduleCurrencyOptions">${currencies.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="field"><label>受益行国家 *（可输入搜索）</label><input name="country" list="scheduleCountryOptions" value="${esc(r.country)}" maxlength="2" required autocomplete="off"><datalist id="scheduleCountryOptions"><option value="ALL">全部国家</option>${scheduleCountries.map(c=>`<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('')}</datalist></div><div class="field"><label>受益人地区 *</label><input name="region" value="${esc(r.region)}" maxlength="6" required autocomplete="off"><div class="muted">ALL 或 ISO 3166-2 编码，须属于所选国家；国家为 ALL 时只能为 ALL。</div></div><div class="field"><label>银行范围 *</label><select name="bankScope"><option value="ALL"${bankScope==='ALL'?' selected':''}>ALL · 全部银行</option><option value="LIST"${bankScope==='LIST'?' selected':''}>LIST · 指定 BIC8</option></select></div><div class="field" data-schedule-bics><label>BIC8 列表（LIST 时必填）</label><input name="bics" value="${esc((r.bics||[]).join(', '))}" placeholder="ICBKCNBJ, BKCHCNBJ" autocomplete="off"><div class="muted">逗号或空格分隔；保存时统一大写并去重。</div></div><div class="field"><label>单笔最大限额 USD *</label><input name="perPaymentUsd" inputmode="decimal" value="${esc(r.perPaymentUsd??'')}" required autocomplete="off"></div><div class="field"><label>每日最大限额 USD *</label><input name="dailyUsd" inputmode="decimal" value="${esc(r.dailyUsd??'')}" required autocomplete="off"></div></div><div class="field" style="margin-top:12px"><label>支持的扣费方式 *（至少一种）</label><div class="checks">${['OUR','SHA','BEN'].map(c=>`<label><input type="checkbox" name="charges" value="${c}"${r.charges.includes(c)?' checked':''}>${c}</label>`).join('')}</div></div>`;
+    const createFields=`<div class="notice">${isNew?'新增截单日历会同时创建一条 C3 业务覆盖行。请填写该行的匹配范围；交易限额不在这里配置，请在 C6 交易限额页面按规则维护。':'覆盖行的匹配范围、扣费方式和截单日历可以在这里修改；交易限额请在 C6 交易限额页面按规则维护。'}</div><div class="layout3"><div class="field"><label>交易币种 *</label><input name="currency" list="scheduleCurrencyOptions" value="${esc(r.currency)}" maxlength="3" required autocomplete="off"><datalist id="scheduleCurrencyOptions">${currencies.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="field"><label>受益行国家 *（可输入搜索）</label><input name="country" list="scheduleCountryOptions" value="${esc(r.country)}" maxlength="2" required autocomplete="off"><datalist id="scheduleCountryOptions"><option value="ALL">全部国家</option>${scheduleCountries.map(c=>`<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('')}</datalist></div><div class="field"><label>受益人地区 *</label><input name="region" value="${esc(r.region)}" maxlength="6" required autocomplete="off"><div class="muted">ALL 或 ISO 3166-2 编码，须属于所选国家；国家为 ALL 时只能为 ALL。</div></div><div class="field"><label>银行范围 *</label><select name="bankScope"><option value="ALL"${bankScope==='ALL'?' selected':''}>ALL · 全部银行</option><option value="LIST"${bankScope==='LIST'?' selected':''}>LIST · 指定 BIC8</option></select></div><div class="field" data-schedule-bics><label>BIC8 列表（LIST 时必填）</label><input name="bics" value="${esc((r.bics||[]).join(', '))}" placeholder="ICBKCNBJ, BKCHCNBJ" autocomplete="off"><div class="muted">逗号或空格分隔；保存时统一大写并去重。</div></div></div><div class="field" style="margin-top:12px"><label>支持的扣费方式 *（至少一种）</label><div class="checks">${['OUR','SHA','BEN'].map(c=>`<label><input type="checkbox" name="charges" value="${c}"${r.charges.includes(c)?' checked':''}>${c}</label>`).join('')}</div></div>`;
     if(!scheduleCountries.length&&!$('scheduleCountryOptions'))scheduleLoadCountries();
     scheduleDraft={dates:new Set(r.holidays||[]),annual:new Set(r.annualHolidays||[]),month:hkDateTime().slice(0,7),mode:'once',reach:r};
     $('scheduleFormPanel').dataset.index=entry?.index??'';
@@ -383,9 +353,9 @@ function renderScheduleForm(entry = null) {
     openTabEditor('scheduleFormPanel');
     scheduleScopeSync(scheduleForm());
 }
-// 保存后后台静默刷新 C3 覆盖列表、C6 限额列表和变更记录，页面显示与后端保持一致（不切换当前页签）
+// 保存后后台静默刷新 C3 覆盖列表和变更记录，页面显示与后端保持一致（不切换当前页签）
 async function scheduleRefreshOthers(){
-    for(const tab of ['reaches','limits','audit']){
+    for(const tab of ['reaches','audit']){
         try{RENDER[tab](await LOAD[tab]());}catch(failure){/* 刷新失败不影响已完成的保存，切换页签时会重新加载 */}
     }
 }
@@ -412,9 +382,6 @@ function scheduleScopeSync(form){
     bics.hidden=listOnly;bics.style.display=listOnly?'none':'';
 }
 const scheduleMoney=value=>String(value??'').trim();
-// 比较限额只在字符串层面处理（去掉小数点后多余的 0），不做浮点运算
-const scheduleMoneyKey=value=>{const m=/^(\d+)(?:\.(\d*))?$/.exec(scheduleMoney(value));return m?`${BigInt(m[1])}.${(m[2]||'').replace(/0+$/,'')}`:scheduleMoney(value);};
-const scheduleMoneyText=value=>{const m=/^(\d+)(?:\.(\d*))?$/.exec(scheduleMoney(value));return m?`${BigInt(m[1]).toLocaleString('en-US')}${m[2]?'.'+m[2]:''} USD`:scheduleMoney(value);};
 const scheduleParseBics=text=>[...new Set(text.toUpperCase().split(/[,\s;，；]+/).map(x=>x.trim()).filter(Boolean))];
 const scheduleZoneValid=zone=>{try{Intl.DateTimeFormat('en',{timeZone:zone}).format();return zone.includes('/')||zone==='UTC'||zone==='Asia/Hong_Kong';}catch(failure){return false;}};
 // 从表单读取并校验，新增和编辑走同一条路径；通过后返回提交给 POST /c3/reaches 的内容
@@ -438,30 +405,28 @@ function scheduleRead(form,index){
     if(bad)return {error:`BIC8 格式不正确：${bad}（须为 8 位，如 ICBKCNBJ）`};
     const charges=['OUR','SHA','BEN'].filter(c=>form.querySelector(`[name="charges"][value="${c}"]`).checked);
     if(!charges.length)return {error:'至少选择一种扣费方式'};
-    for(const name of ['perPaymentUsd','dailyUsd'])if(!/^\d{1,13}(\.\d{1,2})?$/.test(scheduleMoney(values[name])))return {error:'单笔和每日限额必须为非负金额（最多两位小数，不超过 13 位整数）'};
-    // 限额以字符串提交，由服务端按 BigDecimal 解析，前端不做浮点运算
+    // 交易限额不再在本表单维护：覆盖行上的限额字段原样带回（新增行沿用旧默认值，仅为旧版 C6 兼容保留；C6 规则发布后不再参与判定）
+    const legacy=scheduleDraft.reach||{},perPaymentUsd=legacy.perPaymentUsd??2000000,dailyUsd=legacy.dailyUsd??10000000;
     return {bankScope,reach:{provider:code,currency,country,region,bics,charges,zone,cutoff,offsetDays:offset,
-        perPaymentUsd:scheduleMoney(values.perPaymentUsd),dailyUsd:scheduleMoney(values.dailyUsd),
+        perPaymentUsd:String(perPaymentUsd),dailyUsd:String(dailyUsd),
         holidays:[...scheduleDraft.dates].sort(),annualHolidays:[...scheduleDraft.annual].sort(),
         // 启用状态不在本表单里维护：原样带回，未改动就不变
         enabled:scheduleDraft.reach.enabled??null}};
 }
-// 编辑时没有任何修改：不提交，避免白增一个配置版本（节假日按排序后的内容比较，限额按字符串比较，不做浮点运算）
+// 编辑时没有任何修改：不提交，避免白增一个配置版本（节假日按排序后的内容比较，不做浮点运算）
 function scheduleUnchanged(before,read){
     const sort=list=>JSON.stringify([...(list||[])].sort()),same=(a,b)=>String(a??'')===String(b??'');
-    return read.bankScope===(before.bics.length?'LIST':'ALL')&&['currency','country','region','zone','cutoff','perPaymentUsd','dailyUsd'].every(k=>same(before[k],read.reach[k]))
+    return read.bankScope===(before.bics.length?'LIST':'ALL')&&['currency','country','region','zone','cutoff'].every(k=>same(before[k],read.reach[k]))
         &&before.offsetDays===read.reach.offsetDays&&sort(before.bics)===sort(read.reach.bics)&&sort(before.charges)===sort(read.reach.charges)
         &&sort(before.holidays)===sort(read.reach.holidays)&&sort(before.annualHolidays)===sort(read.reach.annualHolidays);
 }
-// 编辑时：币种 / 国家 / 地区 / 银行范围 / BIC8 / 限额有变化 → 保存前展示变更摘要（只读对比，不改任何数据）
+// 编辑时：币种 / 国家 / 地区 / 银行范围 / BIC8 有变化 → 保存前展示变更摘要（只读对比，不改任何数据）
 function scheduleChangeSummary(before,read){
     const after=read.reach,lines=[];
     const add=(label,a,b)=>{if(a!==b)lines.push(`${label}：${a||'—'} → ${b||'—'}`);};
     add('交易币种',before.currency,after.currency);add('受益行国家',before.country,after.country);add('受益人地区',before.region,after.region);
     add('银行范围',before.bics.length?'LIST':'ALL',read.bankScope);
     if(read.bankScope==='LIST'&&JSON.stringify([...before.bics].sort())!==JSON.stringify(after.bics))add('BIC8 列表',before.bics.join(', '),after.bics.join(', '));
-    if(scheduleMoneyKey(before.perPaymentUsd)!==scheduleMoneyKey(after.perPaymentUsd))add('单笔限额',scheduleMoneyText(before.perPaymentUsd),scheduleMoneyText(after.perPaymentUsd));
-    if(scheduleMoneyKey(before.dailyUsd)!==scheduleMoneyKey(after.dailyUsd))add('每日限额',scheduleMoneyText(before.dailyUsd),scheduleMoneyText(after.dailyUsd));
     return lines;
 }
 
@@ -520,7 +485,6 @@ const LOAD = {
     usage: async () => { const [rows, rules] = await Promise.all([api('/usage'), api(`/appetites?providerCode=${encodeURIComponent(code)}`)]); return {rows: rows.filter(x => x.providerCode === code), rules}; },
     balances: async () => { const [listing,nostro]=await Promise.all([api('/c4/balances'),api(`/nostro/${encodeURIComponent(code)}`)]);return {...listing,nostro}; },
     reaches: () => api('/c3/reaches'),
-    limits: () => api('/c6/limits'),
     fees: () => api('/c7/fees'),
     agreements: () => api('/c9/agreements'),
     schedules: () => api('/c5/schedules'),
@@ -529,7 +493,7 @@ const LOAD = {
     restrictions: async () => (await api('/c2/restrictions')).filter(r => r.providerCode === code),
     audit: () => api(`/provider-management/${encodeURIComponent(code)}/audit`)
 };
-const RENDER = {appetites: renderAppetites, usage: renderUsage, balances: renderBalances, reaches: renderReaches, limits: renderLimits, fees: renderFees, agreements: renderAgreements, schedules: renderSchedules, exclusions: renderExclusions, approvals: renderApprovals, restrictions: renderRestrictions, audit: renderAudit};
+const RENDER = {appetites: renderAppetites, usage: renderUsage, balances: renderBalances, reaches: renderReaches, fees: renderFees, agreements: renderAgreements, schedules: renderSchedules, exclusions: renderExclusions, approvals: renderApprovals, restrictions: renderRestrictions, audit: renderAudit};
 
 // silent：重读期间保留已显示的内容，不先换成「正在加载…」
 async function activate(tab, silent = false) {
@@ -770,7 +734,7 @@ $('reachesView').addEventListener('click',async e=>{
     const index=Number(toggle?.dataset.reachToggle??remove.dataset.reachDelete);
     const entry=reachListing.rows.find(item=>item.index===index&&item.reach.provider===code);
     if(!entry)return;
-    if(remove&&!confirm(`确定删除 ${code} 的覆盖行 #${index+1}？该行的 C5 截单日历和 C6 限额参数也会一并删除。`))return;
+    if(remove&&!confirm(`确定删除 ${code} 的覆盖行 #${index+1}？该行的 C5 截单日历也会一并删除（交易限额规则在 C6 页面独立维护，不受影响）。`))return;
     button.disabled=true;
     try{if(remove)await deleteReach(index,entry);else await api(`/c3/reaches/${index}/toggle`,{method:'POST',body:JSON.stringify({revision:reachListing.revision})});markChanged();reachGood=`覆盖行 #${index+1} 已${remove?'删除':entry.reach.enabled===false?'启用':'停用'}。`;await activate('reaches',true);}
     catch(error){$('reachPageError').textContent=error.message;button.disabled=false;}
@@ -792,56 +756,6 @@ $('reachesView').addEventListener('submit',async e=>{
     const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
     try{await api('/c3/reaches',{method:'POST',body:JSON.stringify({revision:reachListing.revision,index:previous?.index??null,bankScope:values.bankScope,reach})});markChanged();reachGood=`${values.currency} / ${country} / ${region} 覆盖行已保存。`;await activate('reaches',true);}
     catch(failure){error.textContent=failure.message;save.disabled=false;}
-});
-$('limitsView').addEventListener('click',async e=>{
-    if(e.target.closest('[data-today-edit]')){openTabEditor('providerTodayForm');return;}
-    if(e.target.closest('[data-limit-new]')){location.href=`/c3.html?provider=${encodeURIComponent(code)}&new=1`;return;}
-    if(e.target.closest('[data-limit-cancel]')){closeTabEditor('limitFormPanel');return;}
-    const edit=e.target.closest('[data-limit-edit]');
-    if(edit){const entry=limitListing.rows.find(item=>item.index===Number(edit.dataset.limitEdit)&&item.reach.provider===code);if(entry){renderLimitForm(entry);}return;}
-    const remove=e.target.closest('[data-limit-delete]');
-    if(remove){
-        const index=Number(remove.dataset.limitDelete);
-        const entry=limitListing.rows.find(item=>item.index===index&&item.reach.provider===code);
-        if(!entry||!confirm(`确定删除 ${code} 的覆盖行 #${index+1}？C3 覆盖、C5 截单和 C6 限额参数都会一并删除。`))return;
-        remove.disabled=true;
-        try{
-            reachListing=await api('/c3/reaches');
-            const current=reachListing.rows.find(item=>item.index===index&&item.reach.provider===code);
-            if(reachListing.revision!==limitListing.revision||!current||JSON.stringify(current.reach)!==JSON.stringify(entry.reach))throw new Error('配置已更新，请刷新后重试');
-            await deleteReach(index,current);markChanged();limitGood=`覆盖行 #${index+1} 已删除。`;await activate('limits',true);
-        }catch(error){$('limitPageError').textContent=error.message;remove.disabled=false;}
-        return;
-    }
-    const delToday=e.target.closest('[data-today-delete]');
-    if(delToday){
-        if(!confirm(`确定删除 ${code} 的当日累计记录？删除后本次累计按 0 USD 计算。`))return;
-        delToday.disabled=true;
-        try{await deleteTodaySnapshot();markChanged();limitGood='当日累计记录已删除，当前按 0 USD 计算。';await activate('limits',true);}
-        catch(error){$('todayPageError').textContent=error.message;delToday.disabled=false;}
-    }
-});
-$('limitsView').addEventListener('submit',async e=>{
-    if(e.target.id==='providerLimitForm'){
-        e.preventDefault();
-        const form=e.target,error=$('limitFormError'),index=Number($('limitFormPanel').dataset.index);
-        const entry=limitListing.rows.find(item=>item.index===index&&item.reach.provider===code);
-        if(!entry){error.textContent='覆盖行已变化，请刷新后重试';return;}
-        const per=form.elements.perPaymentUsd.value,daily=form.elements.dailyUsd.value;
-        if(per===''||daily===''||!Number.isFinite(Number(per))||!Number.isFinite(Number(daily))||Number(per)<0||Number(daily)<0){error.textContent='两项限额必须为非负数字';return;}
-        const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
-        try{await api('/c6/limits',{method:'PUT',body:JSON.stringify({revision:limitListing.revision,index,perPaymentUsd:Number(per),dailyUsd:Number(daily)})});markChanged();limitGood=`覆盖行 #${index+1} 限额已保存。`;await activate('limits',true);}
-        catch(failure){error.textContent=failure.message;save.disabled=false;}
-        return;
-    }
-    if(e.target.id==='providerTodayForm'){
-        e.preventDefault();
-        const form=e.target,error=$('todayPageError'),value=form.elements.todayUsd.value;
-        if(value===''||!Number.isFinite(Number(value))||Number(value)<0){error.textContent='当日累计必须为非负数字';return;}
-        const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
-        try{await api('/c6/today',{method:'PUT',body:JSON.stringify({revision:limitListing.revision,provider:code,todayUsd:Number(value)})});markChanged();limitGood=`当日累计已保存：${limitMoney(value)} USD。`;await activate('limits',true);}
-        catch(failure){error.textContent=failure.message;save.disabled=false;}
-    }
 });
 $('feesView').addEventListener('click', async e => {
     if (e.target.closest('[data-fee-new]')) { renderFeeForm(); return; }
@@ -923,7 +837,7 @@ $('schedulesView').addEventListener('click', async e => {
     if(removeRow){
         const index=Number(removeRow.dataset.scheduleDelete);
         const entry=scheduleListing.rows.find(item=>item.index===index&&item.reach.provider===code);
-        if(!entry||!confirm(`确定删除 ${code} 的截单与日历 #${index+1}？对应 C3 覆盖行和 C6 限额也会同时删除。`))return;
+        if(!entry||!confirm(`确定删除 ${code} 的截单与日历 #${index+1}？对应 C3 覆盖行也会同时删除（交易限额规则在 C6 页面独立维护，不受影响）。`))return;
         removeRow.disabled=true;
         try{
             const current=await api('/c3/reaches');
@@ -968,7 +882,7 @@ $('schedulesView').addEventListener('submit',async e=>{
     }
     if(entry){
         const lines=scheduleChangeSummary(entry.reach,read);
-        if(lines.length&&!confirm(`即将修改覆盖行 #${index+1} 的匹配范围或限额：\n\n${lines.join('\n')}\n\n确定保存吗？`))return;
+        if(lines.length&&!confirm(`即将修改覆盖行 #${index+1} 的匹配范围：\n\n${lines.join('\n')}\n\n确定保存吗？`))return;
     }
     const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
     try{
@@ -1064,6 +978,8 @@ if (initial === 'reaches') location.replace(`/c3.html?provider=${encodeURICompon
 if (initial === 'restrictions') location.replace('/c2.html');
 // 偏好规则已统一到 C8 页面：旧链接（tab=preferences）跳转到 C8 并带上合作方筛选
 if (initial === 'preferences') location.replace(`/c8.html?provider=${encodeURIComponent(code)}`);
+// 交易限额已改为条件规则：旧链接（tab=limits）跳转到 C6 页面
+if (initial === 'limits') location.replace('/c6.html');
 state.tab = TABS.includes(initial) ? initial : 'base';
 reloadIfChangedSinceLoad();
 // 浏览器「后退」回到本页（如到 C1 业务准入页维护后返回）时，页面来自往返缓存、脚本不会重新执行，看到的还是离开时的数据：
