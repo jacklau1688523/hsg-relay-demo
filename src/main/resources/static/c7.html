@@ -242,7 +242,7 @@
                 </div>
             </div>
             <div class="tabs">
-                <button class="tab sel" data-tab="fees">手续费配置 / 单合作方试算</button>
+                <button class="tab sel" data-tab="fees">手续费配置（增删查改） / 单合作方试算</button>
                 <button class="tab" data-tab="score">综合成本评分（元数据链路）</button>
                 <span class="muted" id="revision" style="align-self:center"></span></div>
             <div id="pageError" class="err" role="alert"></div>
@@ -260,7 +260,7 @@
                     </div>
                     <div class="panel">
                         <div class="rulebar"><h2 id="rowCount" style="margin:0">手续费配置行</h2><span class="muted">维度：合作方＋币种＋扣费方式；费率为小数（0.001＝0.1%）</span>
-                        </div>
+                            <button type="button" class="btn" id="feeNew">＋ 新增手续费</button></div>
                         <div class="tablewrap">
                             <table>
                                 <thead>
@@ -280,9 +280,13 @@
                                 <tbody id="rows"></tbody>
                             </table>
                         </div>
-                        <div class="notice">手续费行与全流程路由共用同一份参考配置；按扣费方式匹配时，精确行（OUR/SHA/BEN）优先于
-                            ALL 行。金额与费用按 HSG 中间汇率折算港币后进入打分。此处仅供查询；请在合作方详情的“手续费配置”页签维护。
+                        <div class="notice">手续费行只在这里维护，与全流程路由共用同一份配置；新增、修改在弹出层中完成；
+                            按扣费方式匹配时，精确行（OUR/SHA/BEN）优先于 ALL 行。金额与费用按 HSG 中间汇率折算港币后由 C7 成本元数据解析器计算。
+                            删除后若没有可匹配的费用行，C7 成本计算会报“手续费配置缺失”，不会按 0 处理。
                         </div>
+                        <div id="feePageGood" class="good" role="status"></div>
+                        <div id="feePageError" class="err" role="alert"></div>
+
                     </div>
                     <div class="panel">
                         <div class="rulebar"><h2 style="margin:0">HSG 中间汇率参考</h2></div>
@@ -379,8 +383,8 @@
                             </div>
                             <div class="samples">
                                 <button type="button" class="btn secondary tiny" data-chain-sample="none">无需换汇（USD→USD）</button>
-                                <button type="button" class="btn secondary tiny" data-chain-sample="fx">合作方换汇（USD→AUD）</button>
-                                <button type="button" class="btn secondary tiny" data-chain-sample="weekend">周末换汇加点</button>
+                                <button type="button" class="btn secondary tiny" data-chain-sample="fx">资金部换汇（HKD→USD）</button>
+                                <button type="button" class="btn secondary tiny" data-chain-sample="closed">换汇窗口关闭（无合格候选）</button>
                             </div>
                             <button class="btn" id="chainRun" type="submit" style="width:100%;margin-top:15px">▶ 全链路试算</button>
                         </form>

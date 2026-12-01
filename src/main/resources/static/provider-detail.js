@@ -5,7 +5,7 @@
 const state = {view: null, tags: [], tab: 'base', request: 0};
 const params = new URLSearchParams(location.search);
 const code = params.get('code');
-const TABS = ['base', 'appetites', 'usage', 'balances', 'fees', 'agreements', 'schedules', 'exclusions', 'approvals', 'audit'];
+const TABS = ['base', 'appetites', 'usage', 'balances', 'agreements', 'schedules', 'exclusions', 'approvals', 'audit'];
 
 function pretty(text) {
     try {
@@ -430,25 +430,6 @@ function scheduleChangeSummary(before,read){
     return lines;
 }
 
-let feeListing = null, feeGood = '';
-const feeMoney = value => value == null ? '—' : Number(value).toLocaleString('en-US', {maximumFractionDigits: 2});
-function renderFees(data) {
-    feeListing = data;
-    const rows = data.rows.filter(item => item.fee.provider === code);
-    $('feesView').innerHTML = `<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 手续费配置</h2><div class="muted">配置版本 ${data.revision} · ${rows.length} 条手续费行</div></div><button type="button" class="btn" data-fee-new>＋ 新增手续费</button></div>`
-      + `<div class="tablewrap"><table><thead><tr><th>行号</th><th>交易币种 / 扣费</th><th>固定费</th><th>费率</th><th>最低 / 最高</th><th>电报费</th><th>中间行费</th><th>费用币种</th><th>操作</th></tr></thead><tbody>${rows.map(({index,fee:f})=>`<tr><td>#${index+1}</td><td>${esc(f.currency)} / ${esc(f.charge)}</td><td>${esc(feeMoney(f.fixed))}</td><td>${esc(f.rate)}</td><td>${esc(feeMoney(f.minimum))} / ${f.maximum==null?'不封顶':esc(feeMoney(f.maximum))}</td><td>${esc(feeMoney(f.cable))}</td><td>${esc(feeMoney(f.intermediary))}</td><td>${esc(f.feeCurrency)}</td><td><button type="button" class="btn secondary tiny" data-fee-edit="${index}">编辑</button> <button type="button" class="btn secondary tiny" data-fee-delete="${index}">删除</button></td></tr>`).join('')||'<tr><td colspan="9">该合作方暂无手续费配置。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">维度为合作方＋交易币种＋扣费方式。精确扣费方式优先于 ALL；费率填小数，0.001 表示 0.1%。删除后若没有可匹配的费用行，成本试算会提示缺少手续费配置。</div><div id="feePageGood" class="good" role="status">${esc(feeGood)}</div><div id="feePageError" class="err" role="alert"></div><div id="feeFormPanel"></div>`;
-    prepareTabEditor('feesView', 'feeFormPanel', '手续费配置');
-}
-function renderFeeForm(entry = null) {
-    const f = entry?.fee || {currency:'USD',charge:'ALL',feeCurrency:'HKD',fixed:50,rate:0,minimum:0,maximum:null,cable:30,intermediary:20};
-    const currencies = [...new Set([...(feeListing?.currencies || []), f.currency, f.feeCurrency])].filter(Boolean).sort();
-    const currencyOptions = selected => currencies.map(c => `<option value="${esc(c)}"${c===selected?' selected':''}>${esc(c)}</option>`).join('');
-    $('feeFormPanel').dataset.index = entry?.index ?? '';
-    $('feeFormPanel').innerHTML = `<form id="providerFeeForm" class="panel" style="background:#f8fbff;margin-top:16px" novalidate><h2 style="margin:0 0 12px">${entry?'编辑':'新增'}手续费 · ${esc(code)}</h2><div class="layout3"><div class="field"><label>交易币种 *</label><select name="currency" required>${currencyOptions(f.currency)}</select></div><div class="field"><label>扣费方式 *</label><select name="charge">${['ALL','OUR','SHA','BEN'].map(c=>`<option value="${c}"${c===f.charge?' selected':''}>${c}</option>`).join('')}</select></div><div class="field"><label>费用币种 *</label><select name="feeCurrency" required>${currencyOptions(f.feeCurrency)}</select></div><div class="field"><label>固定手续费 *</label><input name="fixed" type="number" min="0" step="0.01" value="${esc(f.fixed)}" required></div><div class="field"><label>百分比费率（小数）*</label><input name="rate" type="number" min="0" step="0.000001" value="${esc(f.rate)}" required></div><div class="field"><label>最低手续费 *</label><input name="minimum" type="number" min="0" step="0.01" value="${esc(f.minimum)}" required></div><div class="field"><label>最高手续费（留空不封顶）</label><input name="maximum" type="number" min="0" step="0.01" value="${esc(f.maximum??'')}"></div><div class="field"><label>电报费 *</label><input name="cable" type="number" min="0" step="0.01" value="${esc(f.cable)}" required></div><div class="field"><label>预估中间行费用 *</label><input name="intermediary" type="number" min="0" step="0.01" value="${esc(f.intermediary)}" required></div></div><div id="feeFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存手续费</button><button type="button" class="btn secondary" data-fee-cancel>取消</button></div></form>`;
-    openTabEditor('feeFormPanel');
-}
-
 let agreementListing = null, agreementGood = '';
 const agreementMoney = value => value == null ? '—' : Number(value).toLocaleString('en-US',{maximumFractionDigits:2});
 const agreementMetric = metric => metric==='AMOUNT'?'月累计金额 USD':'月累计笔数';
@@ -485,7 +466,6 @@ const LOAD = {
     usage: async () => { const [rows, rules] = await Promise.all([api('/usage'), api(`/appetites?providerCode=${encodeURIComponent(code)}`)]); return {rows: rows.filter(x => x.providerCode === code), rules}; },
     balances: async () => { const [listing,nostro]=await Promise.all([api('/c4/balances'),api(`/nostro/${encodeURIComponent(code)}`)]);return {...listing,nostro}; },
     reaches: () => api('/c3/reaches'),
-    fees: () => api('/c7/fees'),
     agreements: () => api('/c9/agreements'),
     schedules: () => api('/c5/schedules'),
     exclusions: async () => { const [rows, clients] = await Promise.all([api(`/exclusions?providerCode=${encodeURIComponent(code)}`), api('/clients')]); return {rows, clients}; },
@@ -493,7 +473,7 @@ const LOAD = {
     restrictions: async () => (await api('/c2/restrictions')).filter(r => r.providerCode === code),
     audit: () => api(`/provider-management/${encodeURIComponent(code)}/audit`)
 };
-const RENDER = {appetites: renderAppetites, usage: renderUsage, balances: renderBalances, reaches: renderReaches, fees: renderFees, agreements: renderAgreements, schedules: renderSchedules, exclusions: renderExclusions, approvals: renderApprovals, restrictions: renderRestrictions, audit: renderAudit};
+const RENDER = {appetites: renderAppetites, usage: renderUsage, balances: renderBalances, reaches: renderReaches, agreements: renderAgreements, schedules: renderSchedules, exclusions: renderExclusions, approvals: renderApprovals, restrictions: renderRestrictions, audit: renderAudit};
 
 // silent：重读期间保留已显示的内容，不先换成「正在加载…」
 async function activate(tab, silent = false) {
@@ -755,39 +735,6 @@ $('reachesView').addEventListener('submit',async e=>{
     const reach={...(previous?.reach||{zone:'Asia/Hong_Kong',cutoff:'17:00',offsetDays:0,perPaymentUsd:2000000,dailyUsd:10000000,holidays:[]}),provider:code,currency:values.currency,country,region,bics,charges,enabled:values.enabled==='true'};
     const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
     try{await api('/c3/reaches',{method:'POST',body:JSON.stringify({revision:reachListing.revision,index:previous?.index??null,bankScope:values.bankScope,reach})});markChanged();reachGood=`${values.currency} / ${country} / ${region} 覆盖行已保存。`;await activate('reaches',true);}
-    catch(failure){error.textContent=failure.message;save.disabled=false;}
-});
-$('feesView').addEventListener('click', async e => {
-    if (e.target.closest('[data-fee-new]')) { renderFeeForm(); return; }
-    if (e.target.closest('[data-fee-cancel]')) { closeTabEditor('feeFormPanel'); return; }
-    const edit=e.target.closest('[data-fee-edit]');
-    if (edit) { const entry=feeListing.rows.find(item=>item.index===Number(edit.dataset.feeEdit)&&item.fee.provider===code); if(entry){renderFeeForm(entry);} return; }
-    const remove=e.target.closest('[data-fee-delete]');
-    if (!remove) return;
-    const index=Number(remove.dataset.feeDelete);
-    const entry=feeListing.rows.find(item=>item.index===index&&item.fee.provider===code);
-    if (!entry || !confirm(`确定删除 ${code} / ${entry.fee.currency} / ${entry.fee.charge} 的手续费行？若没有其他匹配行，C7 将无法预估该维度的成本。`)) return;
-    remove.disabled=true;
-    try { await api('/c7/fees/delete',{method:'POST',body:JSON.stringify({revision:feeListing.revision,index})}); markChanged(); feeGood=`${entry.fee.currency} / ${entry.fee.charge} 手续费行已删除。`; await activate('fees',true); }
-    catch(error) { $('feePageError').textContent=error.message; remove.disabled=false; }
-});
-$('feesView').addEventListener('submit', async e => {
-    if(e.target.id!=='providerFeeForm')return;
-    e.preventDefault();
-    const form=e.target,error=$('feeFormError'),values=Object.fromEntries(new FormData(form).entries());
-    const index=$('feeFormPanel').dataset.index;
-    const previous=index===''?null:feeListing.rows.find(item=>item.index===Number(index)&&item.fee.provider===code);
-    if(index!==''&&!previous){error.textContent='手续费行已变化，请刷新后重试';return;}
-    const fee={provider:code,currency:values.currency,charge:values.charge,feeCurrency:values.feeCurrency};
-    for(const key of ['fixed','rate','minimum','cable','intermediary']){
-        const raw=values[key];
-        if(raw===''||!Number.isFinite(Number(raw))||Number(raw)<0){error.textContent='所有必填费用必须为非负数字';return;}
-        fee[key]=Number(raw);
-    }
-    fee.maximum=values.maximum===''?null:Number(values.maximum);
-    if(fee.maximum!==null&&(!Number.isFinite(fee.maximum)||fee.maximum<fee.minimum)){error.textContent='最高手续费不可小于最低手续费';return;}
-    const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
-    try{await api('/c7/fees',{method:'PUT',body:JSON.stringify({revision:feeListing.revision,index:previous?.index??null,fee})});markChanged();feeGood=`${fee.currency} / ${fee.charge} 手续费行已保存。`;await activate('fees',true);}
     catch(failure){error.textContent=failure.message;save.disabled=false;}
 });
 $('agreementsView').addEventListener('click',async e=>{
