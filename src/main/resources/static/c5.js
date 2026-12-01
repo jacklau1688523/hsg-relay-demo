@@ -84,7 +84,8 @@ async function runSimulation(containerId,button,path,body,requested,options){
         result=await api(path,{method:'POST',body:JSON.stringify(body)});
         if(seq!==simulationSeq[containerId])return;
         ok=true;
-        showSimulation(containerId,c5RenderSimulation(result,requested,options&&options.compact,options&&options.input),false);
+        // 渲染函数默认是 C5 的分步展示；其他评分规则页（如 C8）通过 options.render 传入自己的结果展示
+        showSimulation(containerId,(options&&options.render||c5RenderSimulation)(result,requested,options&&options.compact,options&&options.input),false);
     }catch(error){
         if(seq!==simulationSeq[containerId])return;
         showSimulation(containerId,esc(error.message),true);

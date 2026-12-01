@@ -1,12 +1,10 @@
 package com.hsg.relay.service;
 
 import com.hsg.relay.function.RuleExecutionContext;
+import com.hsg.relay.routing.ScoreResult;
 import com.hsg.relay.function.field.ElementSchema;
 import com.hsg.relay.function.field.FieldValueResolver;
 import com.hsg.relay.function.field.RuleList;
-import com.hsg.relay.routing.C8Calculator;
-import com.hsg.relay.routing.RoutingConfig;
-import com.hsg.relay.routing.RoutingService;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
@@ -14,13 +12,13 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.time.LocalDateTime;
 import java.util.Map;
 
 /**
- * 元数据字段 matchedPreferenceRules 的解析器：当前候选合作方在本笔交易下命中的全部偏好规则
- * （对象集合，元素结构 PREFERENCE_RULE）。命中判断复用 {@link C8Calculator#matches}，规则取自当前路由配置。
- * <p>用它配合 collectionSumWhere（取值属性 points）得到偏好加分合计，再接 numberMin 封顶 100，
- * 与 C8 的 {@link C8Calculator#scoreFor} 口径一致；封顶由规则里的函数完成，这里不封顶、也不合计。
+ * 元数据字段 matchedPreferenceRules 的解析器：当前候选合作方在本笔交易下命中的全部 C8 偏好评分组
+ * （对象集合，元素结构 PREFERENCE_RULE）。命中判断与 C8 评分一致：取决策时间生效的已发布 C8 评分规则（SUM_MATCH），
+ * 适用当前合作方且条件命中的评分组各一行，points 为该组的奖励分（未封顶的合计用 collectionSumWhere 取，再接 numberMin 封顶 100）。
  * 交易要素（币种、受益行国家、地区、美元等价金额、交易类型、客户分层）取自规则上下文，缺少时报错，不返回空集合。
  */
 @Component
@@ -28,9 +26,9 @@ public class MatchedPreferenceRulesResolver implements FieldValueResolver {
     public static final String RESOLVER_CODE = "matchedPreferenceRulesResolver";
     public static final String FIELD_CODE = "matchedPreferenceRules";
 
-    /** 偏好规则的元素结构：rowId 行号、provider 合作方、币种 / 国家 / 地区 / 交易类型 / 客户分层（* 表示不限）、金额区间、points 加分。 */
+    /** 命中评分组的元素结构：rowId 评分组序号、provider 合作方、条件（按字段拆开的等值 / 区间，* 表示不限）、points 奖励分。 */
     public static final ElementSchema SCHEMA = new ElementSchema("PREFERENCE_RULE", "偏好规则", List.of(
-            new ElementSchema.Attribute("rowId", "规则行号", ElementSchema.INTEGER),
+            new ElementSchema.Attribute("rowId", "评分组序号", ElementSchema.INTEGER),
             new ElementSchema.Attribute("provider", "合作方", ElementSchema.STRING),
             new ElementSchema.Attribute("currency", "币种", ElementSchema.STRING),
             new ElementSchema.Attribute("country", "受益行国家", ElementSchema.STRING),
@@ -41,11 +39,13 @@ public class MatchedPreferenceRulesResolver implements FieldValueResolver {
             new ElementSchema.Attribute("maxUsd", "金额上限 USD", ElementSchema.DECIMAL, true),
             new ElementSchema.Attribute("points", "加分", ElementSchema.INTEGER)), "rowId");
 
-    private final RoutingService routing;
+    private final com.hsg.relay.routing.C8ScoreService scoring;
+    private final com.hsg.relay.service.ScoreRuleService rules;
 
-    // RoutingService → C1Service → ExpressionService → FieldValueService → 字段解析器：这里延迟取，避免循环依赖
-    public MatchedPreferenceRulesResolver(@Lazy RoutingService routing) {
-        this.routing = routing;
+    // 字段解析器 → 评分执行器 → 评分规则管理 → 条件编译 → 字段解析服务：这里延迟取，避免循环依赖（与改造前对 RoutingService 的处理一致）
+    public MatchedPreferenceRulesResolver(@Lazy com.hsg.relay.routing.C8ScoreService scoring, @Lazy com.hsg.relay.service.ScoreRuleService rules) {
+        this.scoring = scoring;
+        this.rules = rules;
     }
 
     @Override
@@ -60,28 +60,55 @@ public class MatchedPreferenceRulesResolver implements FieldValueResolver {
         if (!"C8".equals(context.ruleCode()))
             throw new IllegalStateException("字段 " + FIELD_CODE + " 只能用于 C8，当前规则为 " + context.ruleCode());
         String provider = required(context, "candidate.providerCode");
-        C8Calculator.Txn txn = new C8Calculator.Txn(required(context, "transaction.paymentCurrency"),
-                required(context, "transaction.beneficiaryBankCountry"), text(context, "transaction.beneficiaryRegion"),
-                amount(context), required(context, "transaction.paymentType"), required(context, "transaction.clientSegment"));
+        Object time = context.value("context.decisionTime");
+        LocalDateTime decisionTime = time instanceof LocalDateTime t ? t : time == null ? null : LocalDateTime.parse(time.toString());
+        if (decisionTime == null) throw new IllegalStateException("字段 " + FIELD_CODE + " 需要决策时间 context.decisionTime，本次没有取值");
+        var rule = rules.effectiveAt("C8", decisionTime);
+        if (rule == null) throw new IllegalStateException("字段 " + FIELD_CODE + "：决策时间 " + decisionTime + " 没有生效的已发布 C8 评分规则");
+        ScoreResult result = scoring.evaluate(provider, required(context, "transaction.paymentCurrency"), text(context, "transaction.beneficiaryBankCountry"),
+                text(context, "transaction.beneficiaryRegion"), amount(context), required(context, "transaction.paymentType"),
+                required(context, "transaction.clientSegment"), decisionTime, rule);
+        if (!result.scored()) throw new IllegalStateException("字段 " + FIELD_CODE + "：" + result.message());
         List<Map<String, Object>> rows = new ArrayList<>();
-        List<RoutingConfig.Preference> preferences = routing.config().config().preferences();
-        for (int i = 0; i < preferences.size(); i++) {
-            RoutingConfig.Preference rule = preferences.get(i);
-            if (!rule.provider().equals(provider) || !C8Calculator.matches(rule, txn)) continue;
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("rowId", (long) i);
-            row.put("provider", rule.provider());
-            row.put("currency", rule.currency());
-            row.put("country", rule.country());
-            row.put("region", rule.region());
-            row.put("paymentType", rule.paymentType());
-            row.put("segment", rule.segment());
-            row.put("minUsd", rule.minUsd());
-            row.put("maxUsd", rule.maxUsd());
-            row.put("points", (long) rule.points());
-            rows.add(row);
+        java.util.Set<String> hitCodes = result.groups().stream().filter(g -> Boolean.TRUE.equals(g.matched())).map(ScoreResult.GroupOutcome::groupCode)
+                .collect(java.util.stream.Collectors.toSet());
+        int row = 0;
+        for (com.hsg.relay.routing.ScoreRule.Group g : rule.rule().groups()) {      // 已发布版本的评分组快照：条件 AST 原样
+            if (!hitCodes.contains(g.groupCode())) continue;
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("rowId", (long) ++row);
+            r.put("provider", provider);
+            r.put("currency", eq(g.condition(), com.hsg.relay.routing.C8ScoreService.FIELD_CURRENCY));
+            r.put("country", eq(g.condition(), com.hsg.relay.routing.C8ScoreService.FIELD_COUNTRY));
+            r.put("region", eq(g.condition(), com.hsg.relay.routing.C8ScoreService.FIELD_REGION));
+            r.put("paymentType", eq(g.condition(), com.hsg.relay.routing.C8ScoreService.FIELD_TYPE));
+            r.put("segment", eq(g.condition(), com.hsg.relay.routing.C8ScoreService.FIELD_SEGMENT));
+            r.put("minUsd", bound(g.condition(), "GTE"));
+            r.put("maxUsd", bound(g.condition(), "LTE"));
+            r.put("points", (long) g.result().score());
+            rows.add(r);
         }
-        return RuleList.records("ROUTING_CONFIG", SCHEMA, rows);
+        return RuleList.records("C8_SCORE_RULE", SCHEMA, rows);
+    }
+
+    /** 评分组条件树里某字段的等值取值（EQ）；没有该字段条件时为 *（不限）。 */
+    private static String eq(com.hsg.relay.service.ExpressionService.Node node, String field) {
+        List<Object> values = leaves(node, field, "EQ");
+        return values.isEmpty() ? "*" : String.valueOf(values.get(0));
+    }
+
+    private static BigDecimal bound(com.hsg.relay.service.ExpressionService.Node node, String operator) {
+        List<Object> values = leaves(node, com.hsg.relay.routing.C8ScoreService.FIELD_AMOUNT_USD, operator);
+        return values.isEmpty() ? null : new BigDecimal(String.valueOf(values.get(0)));
+    }
+
+    /** 条件树里某字段、某运算符的取值（深度优先，不看 AND / OR 组合方式）。 */
+    private static List<Object> leaves(com.hsg.relay.service.ExpressionService.Node node, String field, String operator) {
+        List<Object> out = new ArrayList<>();
+        if (node == null) return out;
+        if (node.children() != null) node.children().forEach(child -> out.addAll(leaves(child, field, operator)));
+        if (field.equals(node.field()) && operator.equals(node.operator()) && node.value() != null) out.add(node.value());
+        return out;
     }
 
     private static String text(RuleExecutionContext context, String path) {

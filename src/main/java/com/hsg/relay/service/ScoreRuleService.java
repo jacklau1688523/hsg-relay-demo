@@ -238,6 +238,8 @@ public class ScoreRuleService {
         String payload = write(snapshot);
         versions.save(new ScoreRuleVersion(ruleCode, 1, snapshot.ruleType(), snapshot.matchMode(), payload, DEFAULT_EFFECTIVE_FROM, now(), operator, note));
         ScoreRuleConfig config = new ScoreRuleConfig(ruleCode);
+        config.ruleType = snapshot.ruleType();
+        config.matchMode = snapshot.matchMode();
         config.draftJson = write(draft);
         config.draftUpdatedBy = operator;
         config.draftUpdatedAt = now();
@@ -265,12 +267,19 @@ public class ScoreRuleService {
             throw new IllegalArgumentException("规则编码须为 " + ruleCode);
         JsonNode groups = body.path("groups");
         if (!groups.isArray()) throw new IllegalArgumentException("groups 必须是数组");
+        if (body.hasNonNull("matchMode") && !ScoreRuleEngine.MATCH_MODE.equals(body.get("matchMode").asText())
+                && !ScoreRuleEngine.SUM_MATCH.equals(body.get("matchMode").asText()))
+            throw new IllegalArgumentException("匹配方式必须为 " + ScoreRuleEngine.MATCH_MODE + " 或 " + ScoreRuleEngine.SUM_MATCH);
         for (JsonNode group : groups) {
             String code = group.path("groupCode").asText("（未命名）");
             JsonNode score = group.path("result").path("score");
             if (score.isNumber() && !score.isIntegralNumber()) throw new IllegalArgumentException("评分组 " + code + "：分数必须是整数");
             JsonNode priority = group.path("priority");
             if (priority.isNumber() && !priority.isIntegralNumber()) throw new IllegalArgumentException("评分组 " + code + "：优先级必须是整数");
+            // 累计模式下适用合作方必须显式选择：记录默认把缺失的 providerScope 当作 ALL，但 C8 不允许「没选合作方」悄悄变成「全部合作方加奖励」
+            if (ScoreRuleEngine.SUM_MATCH.equals(body.path("matchMode").asText()) && !"ALL".equals(group.path("providerScope").asText(""))
+                    && !"SELECTED".equals(group.path("providerScope").asText("")))
+                throw new IllegalArgumentException("评分组 " + code + "：适用合作方必须明确选择「全部合作方」或「指定合作方」");
         }
         try {
             ScoreRule rule = json.treeToValue(body, ScoreRule.class);

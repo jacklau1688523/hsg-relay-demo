@@ -1,7 +1,17 @@
 'use strict';
-// C5 速度评分规则页签：左侧评分组（草稿）编辑、校验、保存草稿、发布；右侧模拟试算与结果。历史版本回放、审计在各自的页签。
+// 评分规则页签（C5 速度评分 / C8 偏好评分共用）：左侧评分组（草稿）编辑、校验、保存草稿、发布；右侧模拟试算与结果。历史版本回放、审计在各自的页签。
 // 页面只编辑「草稿」；已发布版本不可修改。分数和条件是否合法以服务端校验为准。
 // providers：合作方管理接口返回的全部合作方（评分组「适用合作方」的候选清单；含未上线的合作方）
+// 规则编码、接口路径、匹配方式、文案等由页面在加载本文件前通过 window.SCORE_PAGE 指定；不指定时即 C5 的取值（行为与改造前一致）。
+const PAGE = Object.assign({
+    ruleCode: 'C5', base: '/c5/score-rule', matchMode: 'FIRST_MATCH', modeText: '首个命中 FIRST_MATCH',
+    groupPrefix: 'C5-GROUP', defaultScope: 'ALL', newGroupScore: 50, scoreLabel: '分数', ruleName: 'C5',
+    publishedNotice: '还没有已发布的评分规则：C5 对所有候选都标记为「评分规则未发布」，不给分，也不剔除候选。',
+    simFields: ['scoreSimProvider', 'scoreSimCurrency', 'scoreSimCountry', 'scoreSimRegion', 'scoreSimBic', 'scoreSimCharge', 'scoreSimAt', 'scoreSimRequested'],
+    simRequest: () => simRequest('scoreSim', 'scoreSimAt', 'scoreSimRequested'), showTab: name => c5ShowTab(name),
+    emptyNotice: '草稿里没有评分组。发布前至少需要一个已启用的评分组，否则所有候选都得不到分数。',
+    render: null, cards: published => {if (typeof c5RenderScoreCards === 'function') c5RenderScoreCards(published);}
+}, window.SCORE_PAGE || {});
 const score = {view: null, fields: [], catalog: {functions: [], paths: []}, entries: [], seq: 0, publishers: [], dirty: false, busy: false, providers: []};
 // 试算结果的状态。表单和结果在 DOM 里各只有一份，这里只记录「当前显示的结果是按什么算出来的」：
 //   key     结果对应的「试算输入 + 评分规则」指纹；之后输入或草稿有改动，指纹对不上即为过期（需要重新试算）
@@ -20,7 +30,7 @@ function scoreReadDraft() {
 // 页面上的评分组 → 提交给服务端的规则 JSON。priority 就是卡片顺序（从 1 开始）；草稿不带 version
 function scoreRuleJson() {
     return {
-        ruleCode: 'C5', ruleType: 'SCORE', matchMode: 'FIRST_MATCH', scoreRange: scoreRange(), enabled: true,
+        ruleCode: PAGE.ruleCode, ruleType: 'SCORE', matchMode: PAGE.matchMode, scoreRange: scoreRange(), enabled: true,
         groups: score.entries.map((entry, index) => {
             const g = entry.data;
             return {
@@ -104,7 +114,7 @@ function scoreMarkDirty() {
 }
 
 // ---------- 试算结果：过期标记 ----------
-const SIM_FIELDS = ['scoreSimProvider', 'scoreSimCurrency', 'scoreSimCountry', 'scoreSimRegion', 'scoreSimBic', 'scoreSimCharge', 'scoreSimAt', 'scoreSimRequested'];
+const SIM_FIELDS = PAGE.simFields;
 const scoreSimNowKey = () => SIM_FIELDS.map(id => $(id).value.trim()).join('|') + (sim.replay ? '' : canonical(scoreRuleJson()));
 // 出结果之后试算输入或评分草稿改过 → 旧结果变淡并提示「需要重新试算」，避免被当成当前配置的结果
 function scoreSimStaleCheck() {
@@ -137,7 +147,7 @@ function scoreCard(entry, index) {
         <span class="gprio">${index + 1}</span>
         <div class="field"><label>评分组编码</label><input aria-label="评分组编码" value="${esc(g.groupCode)}" maxlength="64" data-g="groupCode" ${scoreTagText(g) !== '新增组 · 草稿' ? 'readonly title="已发布的评分组以编码对应各版本，编码不可改"' : ''}></div>
         <div class="field"><label>评分组名称</label><input aria-label="评分组名称" value="${esc(g.name)}" maxlength="80" data-g="name"></div>
-        <div class="field gscore"><label>分数（${range.min}–${range.max}）</label><input aria-label="分数" type="number" min="${range.min}" max="${range.max}" step="1" value="${esc(g.result.score)}" data-g="score"></div>
+        <div class="field gscore"><label>${PAGE.scoreLabel}（${range.min}–${range.max}）</label><input aria-label="${PAGE.scoreLabel}" type="number" min="${range.min}" max="${range.max}" step="1" value="${esc(g.result.score)}" data-g="score"></div>
         <label class="gcheck"><input type="checkbox" data-g="enabled" ${g.enabled !== false ? 'checked' : ''}> 启用</label>
         ${tag}
         <div class="gtools">
@@ -158,14 +168,14 @@ const scoreSetTag = entry => {
     entry.el.classList.toggle('changed', scoreTagText(entry.data) === '草稿已修改');
 };
 function scoreRenderGroups() {
-    $('scoreGroups').innerHTML = score.entries.map(scoreCard).join('') || '<div class="notice warn">草稿里没有评分组。发布前至少需要一个已启用的评分组，否则所有候选都得不到分数。</div>';
+    $('scoreGroups').innerHTML = score.entries.map(scoreCard).join('') || `<div class="notice warn">${esc(PAGE.emptyNotice)}</div>`;
     score.entries.forEach((entry, index) => {
         entry.el = $('scoreGroups').children[index];
         entry.providerSearch = '';
         entry.setTag = () => scoreSetTag(entry);
         scoreRenderProviderBlock(entry);
         entry.editor = createConditionEditor({
-            container: entry.el.querySelector('.cond'), ruleCode: 'C5', fields: score.fields, catalog: score.catalog,
+            container: entry.el.querySelector('.cond'), ruleCode: PAGE.ruleCode, fields: score.fields, catalog: score.catalog,
             onChange: () => {
                 entry.data.condition = entry.editor.get();          // 条件树的改动随时写回评分组
                 entry.el.querySelector('[data-summary]').textContent = entry.editor.summary();
@@ -184,10 +194,10 @@ function scoreRenderState() {
     const v = score.view;
     if (!v) return;
     const p = v.published;
-    $('scoreMeta').textContent = `${v.ruleType} · 首个命中 FIRST_MATCH`;
+    $('scoreMeta').textContent = `${v.ruleType} · ${PAGE.modeText}`;
     $('scoreEffective').textContent = p ? `v${p.version} · 生效自 ${esc(p.effectiveFrom ? p.effectiveFrom.replace('T', ' ') : '—')}${v.publishedAhead ? '（尚未到生效时间）' : ''}` : '尚无已发布版本';
     const rows = (rule, draft) => (rule.groups || []).map(g => `<tr class="${g.enabled === false ? 'muted' : ''}"><td class="num">${g.priority}</td><td><strong>${esc(g.name)}</strong><br><span class="muted">${esc(g.groupCode)}</span></td><td>${esc(scoreText(g.condition))}</td><td class="num">${g.result ? g.result.score : '—'}</td><td>${esc(scoreProviderText(g))}</td><td>${g.enabled === false ? '停用' : '启用'}</td></tr>`).join('');
-    $('scorePublished').innerHTML = p ? `<div class="tablewrap"><table><thead><tr><th>优先级</th><th>评分组</th><th>条件</th><th>分数</th><th>适用合作方</th><th>状态</th></tr></thead><tbody>${rows(p.rule)}</tbody></table></div>` : '<div class="notice">还没有已发布的评分规则：C5 对所有候选都标记为「评分规则未发布」，不给分，也不剔除候选。</div>';
+    $('scorePublished').innerHTML = p ? `<div class="tablewrap"><table><thead><tr><th>优先级</th><th>评分组</th><th>条件</th><th>分数</th><th>适用合作方</th><th>状态</th></tr></thead><tbody>${rows(p.rule)}</tbody></table></div>` : `<div class="notice">${esc(PAGE.publishedNotice)}</div>`;
     $('scoreHistory').innerHTML = (v.history || []).map(h => `<tr><td>v${h.version}</td><td>${esc(h.effectiveFrom ? h.effectiveFrom.replace('T', ' ') : '—')}</td><td>${esc(h.publishedAt ? h.publishedAt.replace('T', ' ') : '—')}<br>${esc(h.publishedBy || '—')}</td><td>${(h.groups || []).map(g => `${esc(g.name)} <b>${g.score}</b>分${g.enabled ? '' : '（停用）'}<br><span class="muted">合作方：${esc(g.providerScope === 'SELECTED' ? (g.providerCodes || []).join('、') : '全部')}</span>`).join('<br>')}</td><td>${esc(h.note || '—')}</td><td><button type="button" class="btn secondary tiny" data-replay="${h.version}">用此版本回放</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">暂无历史版本</td></tr>';
 }
 // 只读展示用的条件文本（不依赖编辑器）
@@ -200,7 +210,7 @@ function scoreText(node) {
 }
 async function scoreLoadAudits() {
     try {
-        const audits = await api('/c5/score-rule/audits');
+        const audits = await api(PAGE.base + '/audits');
         $('scoreAudits').innerHTML = audits.map(a => `<tr><td>${esc(a.operatedAt.replace('T', ' '))}</td><td>${a.operation === 'PUBLISH' ? '发布' : '保存草稿'}</td><td>${esc(a.operator)}</td><td>${esc(a.version)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">暂无操作记录</td></tr>';
     } catch (error) {$('scoreAudits').innerHTML = `<tr><td colspan="4" class="err">${esc(error.message)}</td></tr>`;}
 }
@@ -209,7 +219,7 @@ function scoreApplyView(view) {
     scoreReadDraft();
     scoreRenderGroups();
     scoreRenderState();
-    if (typeof c5RenderScoreCards === 'function') c5RenderScoreCards(view.published);
+    PAGE.cards(view.published);
     scoreLoadAudits();
 }
 
@@ -225,7 +235,7 @@ function scorePageErrors() {
         if (!String(g.name || '').trim()) errors.push(`${label}：名称不能为空`);
         const value = Number(g.result.score);
         if (g.result.score === '' || g.result.score === null || !Number.isInteger(value) || value < range.min || value > range.max)
-            errors.push(`${label}：分数必须是 ${range.min}–${range.max} 的整数`);
+            errors.push(`${label}：${PAGE.scoreLabel}必须是 ${range.min}–${range.max} 的整数`);
         if (entry.editor && !entry.editor.isValid()) errors.push(`${label}：条件里有未选择的字段、已停用的函数或未填写的必填参数`);
         if (scoreScopeOf(g) === 'SELECTED') {
             const codes = scoreProviderCodes(g);
@@ -256,7 +266,7 @@ function scoreShowCheck(html) {$('scoreCheck').innerHTML = html;}
 async function scoreValidate() {
     const errors = scorePageErrors();
     if (errors.length) {scoreShowCheck(`<div class="err">${errors.map(e => '• ' + esc(e)).join('<br>')}</div>`); return null;}
-    const check = await api('/c5/score-rule/validate', {method: 'POST', body: JSON.stringify(scoreRuleJson())});
+    const check = await api(PAGE.base + '/validate', {method: 'POST', body: JSON.stringify(scoreRuleJson())});
     scoreShowCheck(scoreCheckHtml(check));
     return check;
 }
@@ -265,11 +275,11 @@ $('scoreValidate').onclick = async () => {
 };
 $('scoreAdd').onclick = () => {
     if (score.entries.length >= 20) {scoreShowCheck('<div class="err">评分组最多 20 个</div>'); return;}
-    let n = score.entries.length + 1, code = `C5-GROUP-${n}`;
+    let n = score.entries.length + 1, code = `${PAGE.groupPrefix}-${n}`;
     const taken = new Set(score.entries.map(e => e.data.groupCode));
-    while (taken.has(code)) code = `C5-GROUP-${++n}`;
-    // 新增评分组默认适用全部合作方，与改造前的行为一致
-    score.entries.push({key: ++score.seq, data: {groupCode: code, name: '新评分组', priority: score.entries.length + 1, condition: null, result: {type: 'SCORE', score: 50}, enabled: true, providerScope: 'ALL', providerCodes: []}});
+    while (taken.has(code)) code = `${PAGE.groupPrefix}-${++n}`;
+    // 新增评分组默认的适用合作方由页面配置：C5 为全部合作方（与改造前一致）；C8 为「指定合作方」，避免误把奖励应用到全部合作方
+    score.entries.push({key: ++score.seq, data: {groupCode: code, name: '新评分组', priority: score.entries.length + 1, condition: null, result: {type: 'SCORE', score: PAGE.newGroupScore}, enabled: true, providerScope: PAGE.defaultScope, providerCodes: []}});
     scoreRenderGroups();
     $('scoreGroups').children[score.entries.length - 1].scrollIntoView({block: 'center', behavior: 'smooth'});
 };
@@ -355,9 +365,9 @@ $('scoreSimForm').onsubmit = event => {
     // 试算用当前页面上的评分组（不需要先保存），不写任何数据。指纹在发请求前记下：响应回来时输入或草稿已变，结果立即标为过期。
     // 多次点击时由 runSimulation 保证只认最后一次请求
     sim.replay = false; sim.version = null;
-    const input = simRequest('scoreSim', 'scoreSimAt', 'scoreSimRequested'), requested = $('scoreSimRequested').value, key = scoreSimNowKey();
-    runSimulation('scoreSimResult', 'scoreSimRun', '/c5/score-rule/simulate', {rule: scoreRuleJson(), input}, requested,
-        {compact: true, input, after: () => {sim.key = key; scoreSimShown();}});
+    const input = PAGE.simRequest(), requested = '', key = scoreSimNowKey();
+    runSimulation('scoreSimResult', 'scoreSimRun', PAGE.base + '/simulate', {rule: scoreRuleJson(), input}, requested,
+        {compact: true, input, render: PAGE.render, after: () => {sim.key = key; scoreSimShown();}});
     scoreScrollTo('scoreSimPanel');
 };
 $('scoreSimForm').addEventListener('input', scoreSimStaleCheck);
@@ -369,7 +379,7 @@ $('scoreSave').onclick = async () => {
         const who = scoreOperator();
         const errors = scorePageErrors();
         if (errors.length) throw Error(errors.join('；'));
-        const view = await api('/c5/score-rule/draft', {method: 'PUT', body: JSON.stringify({
+        const view = await api(PAGE.base + '/draft', {method: 'PUT', body: JSON.stringify({
             rule: scoreRuleJson(), operator: who, expectedDraftVersion: score.view && score.view.draft ? score.view.draft.version : null})});
         scoreApplyView(view);
         scoreShowCheck(`<div class="good">草稿已保存（操作人 ${esc(who)}）。草稿不影响实际评分，发布后才生效。</div>`);
@@ -399,7 +409,7 @@ $('scorePublish').onclick = async () => {
             try {
                 if (check.warnings.length && !$('scoreAck').checked) throw Error('请先勾选确认提示项');
                 const at = $('scoreEffectiveFrom').value;
-                const result = await api('/c5/score-rule/publish', {method: 'POST', body: JSON.stringify({
+                const result = await api(PAGE.base + '/publish', {method: 'POST', body: JSON.stringify({
                     expectedDraftVersion: score.view.draft ? score.view.draft.version : null, operator: who,
                     effectiveFrom: at || null, acknowledgeCoverageGaps: !!check.warnings.length})});
                 scoreApplyView(result.view);
@@ -422,19 +432,19 @@ $('scoreHistory').addEventListener('click', event => {
     if (!button) return;
     button.disabled = true;
     const version = button.dataset.replay;
-    const input = simRequest('scoreSim', 'scoreSimAt', 'scoreSimRequested'), requested = $('scoreSimRequested').value;
+    const input = PAGE.simRequest(), requested = '';
     const complete = $('scoreSimForm').checkValidity();
     sim.replay = true; sim.version = Number(version);
     const key = scoreSimNowKey();
-    c5ShowTab('score');
+    PAGE.showTab('score');
     if (!complete) {
         showSimulation('scoreSimResult', '<div class="err">试算交易还没填完整：请先在右侧表单补全必填项，再回放。</div>', true);
         scoreScrollTo('scoreSimForm');
         button.disabled = false;
         return;
     }
-    runSimulation('scoreSimResult', 'scoreSimRun', `/c5/score-rule/versions/${version}/replay`, input, requested,
-        {compact: true, input, after: () => {sim.key = key; scoreSimShown();}}).finally(() => {button.disabled = false;});
+    runSimulation('scoreSimResult', 'scoreSimRun', `${PAGE.base}/versions/${version}/replay`, input, requested,
+        {compact: true, input, render: PAGE.render, after: () => {sim.key = key; scoreSimShown();}}).finally(() => {button.disabled = false;});
 });
 
 // ---------- 进入页签 / 初始化 ----------
@@ -451,14 +461,14 @@ function c5HistoryTabShown() {
 }
 async function c5ScoreInit(view, providers, currencies) {
     $('scoreSimProvider').innerHTML = providers.map(p => `<option value="${esc(p.code)}">${esc(p.code)} · ${esc(p.name)}</option>`).join('');
-    $('scoreSimProvider').value = $('simProvider').value || 'PROV-T1';
+    $('scoreSimProvider').value = ($('simProvider') && $('simProvider').value) || 'PROV-T1';
     $('scoreSimCurrency').innerHTML = currencies.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-    $('scoreSimCurrency').value = $('simCurrency').value || 'USD';
+    $('scoreSimCurrency').value = ($('simCurrency') && $('simCurrency').value) || 'USD';
     score.providers = (providers || []).slice();
     try {score.fields = await api('/field-metadata');} catch (error) {$('scoreGroups').innerHTML = `<div class="err">字段元数据读取失败：${esc(error.message)}</div>`;}
-    // 函数目录：函数库里没有可用于 C5 的函数时为空，条件编辑器只能加字段条件（函数节点入口会给提示）
-    try {score.catalog = await api('/function-metadata/available?ruleCode=C5');} catch (error) {score.catalog = {functions: [], paths: []};}
+    // 函数目录：函数库里没有可用于本规则的函数时为空，条件编辑器只能加字段条件（函数节点入口会给提示）
+    try {score.catalog = await api('/function-metadata/available?ruleCode=' + PAGE.ruleCode);} catch (error) {score.catalog = {functions: [], paths: []};}
     if (!(score.catalog.functions || []).length)
-        $('scoreMeta').insertAdjacentHTML('afterend', '<div class="notice warn">函数库里还没有可用于 C5 的函数：如需在评分组里使用函数条件，请到函数库把函数的「适用规则」勾选 C5。</div>');
+        $('scoreMeta').insertAdjacentHTML('afterend', `<div class="notice warn">函数库里还没有可用于 ${PAGE.ruleCode} 的函数：如需在评分组里使用函数条件，请到函数库把函数的「适用规则」勾选 ${PAGE.ruleCode}。</div>`);
     scoreApplyView(view);
 }

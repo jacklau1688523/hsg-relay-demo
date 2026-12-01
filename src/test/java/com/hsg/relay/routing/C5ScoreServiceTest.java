@@ -309,7 +309,7 @@ class C5ScoreServiceTest {
         configs.save(config);
         assertThatThrownBy(() -> rules.publish(RULE, new ScoreRuleService.PublishRequest(null, "tester", null, null, true),
                 C5ScoreService.INPUT_FIELDS, C5ScoreService.PROBE_DOMAIN)).hasMessageContaining("-1").hasMessageContaining("超出合法范围");
-        assertThat(versions.count()).isEqualTo(1);
+        assertThat(versions.findByRuleCodeOrderByVersionDesc(RULE)).hasSize(1);     // 只数 C5 的版本（C8 也有自己的评分规则版本）
         assertThat(rules.view(RULE).published().version()).isEqualTo(1);
         // 小数分数同样不接受（Jackson 默认会把 50.5 截成 50，所以先在 JSON 树上核对）
         var fraction = defaultTree().toString().replace("\"score\":50", "\"score\":50.5");
@@ -331,7 +331,7 @@ class C5ScoreServiceTest {
         var samePriority = defaultTree();
         ((ObjectNode) samePriority.get("groups").get(1)).put("priority", 1);
         assertThatThrownBy(() -> rules.saveDraft(RULE, samePriority, null, "tester", C5ScoreService.INPUT_FIELDS)).hasMessageContaining("优先级重复");
-        assertThat(versions.count()).isEqualTo(1);
+        assertThat(versions.findByRuleCodeOrderByVersionDesc(RULE)).hasSize(1);     // 只数 C5 的版本（C8 也有自己的评分规则版本）
     }
 
     @Test
@@ -481,7 +481,7 @@ class C5ScoreServiceTest {
         assertThat(byPublished.score()).isEqualTo(50);
         assertThat(byPublished.scoreRuleVersion()).isEqualTo(1);
         // 什么都不写：没有新版本，草稿也没变
-        assertThat(versions.count()).isEqualTo(1);
+        assertThat(versions.findByRuleCodeOrderByVersionDesc(RULE)).hasSize(1);     // 只数 C5 的版本（C8 也有自己的评分规则版本）
         assertThat(rules.view(RULE).draftChanged()).isFalse();
     }
 

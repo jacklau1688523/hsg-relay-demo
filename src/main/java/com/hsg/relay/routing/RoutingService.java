@@ -35,12 +35,14 @@ public class RoutingService {
     private final com.hsg.relay.service.CheckSwitchService checkSwitches;
     private final C4DecisionService c4Decision;
     private final NostroPositionService nostroPositions;
+    private final C8ScoreService c8Scoring;
 
     public RoutingService(RoutingDocumentRepository d, ObjectMapper j, ProviderRepository p, ClientProfileRepository cl, RuleAuditRepository a, C1Service c1, C2Service c2, C3ConditionService c3Conditions,
                           C5ScoreService c5Scoring, RouteRankingService ranking,
                           com.hsg.relay.service.CheckSwitchService checkSwitches,
-                          C4DecisionService c4Decision, NostroPositionService nostroPositions) {
+                          C4DecisionService c4Decision, NostroPositionService nostroPositions, C8ScoreService c8Scoring) {
         docs = d;
+        this.c8Scoring = c8Scoring;
         json = j;
         providers = p;
         clients = cl;
@@ -97,6 +99,11 @@ public class RoutingService {
         public String c5ScoreGroup;
         public Integer c5RuleVersion;
         public String c5Message;
+        // C8 评分结果（已发布的 C8 累计评分规则）。c8Score 只在 c8Status = SCORED 时有值；0 分是合法得分，照常参与加权排序
+        public String c8Status;
+        public Integer c8Score;
+        public Integer c8RuleVersion;
+        public String c8Message;
         @com.fasterxml.jackson.annotation.JsonIgnore
         public BigDecimal rawCost, rawScore;
     }
@@ -363,7 +370,17 @@ public class RoutingService {
                 } catch (IllegalStateException missingFee) {
                     if (c.passed || !missingFee.getMessage().startsWith("缺少手续费配置：")) throw missingFee;
                 }
-                c.scores.put("C8", n(C8Calculator.scoreFor(cfg.preferences(), p.code, txn)));
+                // C8 偏好评分：取决策时间生效的已发布 C8 评分规则（SUM_MATCH），旧的合作方偏好配置不再参与（启动时已迁移为评分组）
+                var c8Score = c8Scoring.evaluate(p.code, r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment(), now.toLocalDateTime());
+                c.c8Status = c8Score.status();
+                c.c8Score = c8Score.score();
+                c.c8RuleVersion = c8Score.ruleVersion();
+                c.c8Message = c8Score.message();
+                // 没有 C8 评分规则版本且旧偏好配置也为空：没有配置任何偏好，按规格得 0 分（不是技术错误）。
+                // 其余非 SCORED 状态（旧偏好未迁移、评分出错）不写分数，综合评分会报「缺少 C8 偏好得分」，不按 0 分处理
+                if (c8Score.scored()) c.scores.put("C8", n(c8Score.score()));
+                else if ("NOT_PUBLISHED".equals(c8Score.status()) && cfg.preferences().isEmpty()) c.scores.put("C8", n(0));
+                else if ("NOT_PUBLISHED".equals(c8Score.status())) c.scores.put("C8", n(C8Calculator.scoreFor(cfg.preferences(), p.code, txn)));
                 int agreement = C9Calculator.score(cfg.agreements().stream().filter(x -> x.provider().equals(p.code)).toList(), cfg.monthUsd().getOrDefault(p.code, BigDecimal.ZERO), cfg.monthCount().getOrDefault(p.code, 0L), now);
                 c.scores.put("C9", n(agreement));
             }

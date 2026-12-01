@@ -4,7 +4,7 @@
 const state = {view: null, tags: [], tab: 'base', request: 0};
 const params = new URLSearchParams(location.search);
 const code = params.get('code');
-const TABS = ['base', 'appetites', 'usage', 'balances', 'limits', 'fees', 'preferences', 'agreements', 'schedules', 'exclusions', 'approvals', 'audit'];
+const TABS = ['base', 'appetites', 'usage', 'balances', 'limits', 'fees', 'agreements', 'schedules', 'exclusions', 'approvals', 'audit'];
 
 function pretty(text) {
     try {
@@ -472,35 +472,6 @@ function renderFeeForm(entry = null) {
     openTabEditor('feeFormPanel');
 }
 
-let preferenceListing = null, preferenceGood = '';
-const preferenceShow = value => value == null || value === '' || value === 'ALL' ? '全部' : String(value);
-const preferenceRange = rule => rule.minUsd == null && rule.maxUsd == null ? '不限' : rule.minUsd == null ? `≤ ${feeMoney(rule.maxUsd)}` : rule.maxUsd == null ? `≥ ${feeMoney(rule.minUsd)}` : `${feeMoney(rule.minUsd)} – ${feeMoney(rule.maxUsd)}`;
-// 客户分层：下拉选择，保存的仍是编码（SME / CORPORATE / FI / NBFI）；空值或 ALL 表示匹配全部。列表里不在下列的旧值原样显示
-const preferenceSegments = [['SME', '中小企业'], ['CORPORATE', '大企业'], ['FI', '金融机构'], ['NBFI', '非银金融机构']];
-const preferenceSegmentLabel = value => value == null || value === '' || value === 'ALL' ? '全部'
-    : preferenceSegments.filter(([segment]) => segment === value).map(([segment, name]) => `${segment} ${name}`).join('') || String(value);
-// 下拉选项：匹配全部 + 四个分层；已保存的是不在列表里的旧值（或 ALL）时原样列为选项，不悄悄改成别的值
-const preferenceSegmentOptions = current => {
-    const known = new Map([['', '匹配全部'], ['ALL', '全部（ALL）'], ...preferenceSegments.map(([segment, name]) => [segment, `${segment} ${name}`])]);
-    if (current && !known.has(current)) known.set(current, `${current}（旧值）`);
-    return [...known].filter(([value]) => value !== 'ALL' || current === 'ALL')
-        .map(([value, label]) => `<option value="${esc(value)}"${value === (current ?? '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
-};
-function renderPreferences(data) {
-    preferenceListing = data;
-    const rows=data.rows.filter(item=>item.rule.provider===code);
-    $('preferencesView').innerHTML=`<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 偏好规则</h2><div class="muted">配置版本 ${data.revision} · ${rows.length} 条规则</div></div><button type="button" class="btn" data-preference-new>＋ 新增偏好规则</button></div>`
-      + `<div class="tablewrap"><table><thead><tr><th>行号</th><th>币种</th><th>受益行国家</th><th>受益人地区</th><th>金额范围 USD</th><th>交易类型</th><th>客户分层</th><th>奖励分</th><th>操作</th></tr></thead><tbody>${rows.map(({index,rule:r})=>`<tr><td>#${index+1}</td><td>${esc(preferenceShow(r.currency))}</td><td>${esc(preferenceShow(r.country))}</td><td>${esc(preferenceShow(r.region))}</td><td>${esc(preferenceRange(r))}</td><td>${esc(preferenceShow(r.paymentType))}</td><td>${esc(preferenceSegmentLabel(r.segment))}</td><td>＋${esc(r.points)}</td><td><button type="button" class="btn secondary tiny" data-preference-edit="${index}">编辑</button> <button type="button" class="btn secondary tiny" data-preference-delete="${index}">删除</button></td></tr>`).join('')||'<tr><td colspan="9">该合作方暂无偏好规则。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">空值或 ALL 表示匹配全部。每条命中规则给该合作方加分，多条累加封顶 100；金额按美元等价比较。</div><div id="preferencePageGood" class="good" role="status">${esc(preferenceGood)}</div><div id="preferencePageError" class="err" role="alert"></div><div id="preferenceFormPanel"></div>`;
-    prepareTabEditor('preferencesView', 'preferenceFormPanel', '偏好规则');
-}
-function renderPreferenceForm(entry = null) {
-    const r=entry?.rule||{currency:null,country:null,region:null,minUsd:null,maxUsd:null,paymentType:null,segment:null,points:100};
-    $('preferenceFormPanel').dataset.index=entry?.index??'';
-    $('preferenceFormPanel').innerHTML=`<form id="providerPreferenceForm" class="panel" style="background:#f8fbff;margin-top:16px" novalidate><h2 style="margin:0 0 12px">${entry?'编辑':'新增'}偏好规则 · ${esc(code)}</h2><div class="layout3"><div class="field"><label>币种（空＝全部）</label><input name="currency" maxlength="3" value="${esc(r.currency??'')}" placeholder="USD / ALL"></div><div class="field"><label>受益行国家（空＝全部）</label><input name="country" maxlength="5" value="${esc(r.country??'')}" placeholder="KG / ALL"></div><div class="field"><label>受益人地区（空＝全部）</label><input name="region" value="${esc(r.region??'')}" placeholder="CN-GD / ALL"></div><div class="field"><label>金额下限 USD</label><input name="minUsd" type="number" min="0" step="0.01" value="${esc(r.minUsd??'')}" placeholder="不限"></div><div class="field"><label>金额上限 USD</label><input name="maxUsd" type="number" min="0" step="0.01" value="${esc(r.maxUsd??'')}" placeholder="不限"></div><div class="field"><label>交易类型（空＝全部）</label><select name="paymentType">${['','TRADE','TREASURY','INTRAGROUP','PAYROLL','FEE','REFUND','OTHER'].map(type=>`<option value="${type}"${type===(r.paymentType??'')?' selected':''}>${type||'匹配全部'}</option>`).join('')}</select></div><div class="field"><label>客户分层（空＝全部）</label><select name="segment">${preferenceSegmentOptions(r.segment??'')}</select></div><div class="field"><label>奖励分 1–100 *</label><input name="points" type="number" min="1" max="100" step="1" value="${esc(r.points)}" required></div></div><div id="preferenceFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存偏好规则</button><button type="button" class="btn secondary" data-preference-cancel>取消</button></div></form>`;
-    openTabEditor('preferenceFormPanel');
-}
-
 let agreementListing = null, agreementGood = '';
 const agreementMoney = value => Number(value??0).toLocaleString('en-US',{maximumFractionDigits:2});
 const agreementMetric = metric => metric==='AMOUNT'?'月累计金额 USD':'月累计笔数';
@@ -543,7 +514,6 @@ const LOAD = {
     reaches: () => api('/c3/reaches'),
     limits: () => api('/c6/limits'),
     fees: () => api('/c7/fees'),
-    preferences: () => api('/c8/rules'),
     agreements: async () => {
         const [listing, config] = await Promise.all([api('/c9/agreements'), api('/routing/config')]);
         return {...listing, mtdConfigured: Object.prototype.hasOwnProperty.call(config.config.monthUsd,code) || Object.prototype.hasOwnProperty.call(config.config.monthCount,code)};
@@ -554,7 +524,7 @@ const LOAD = {
     restrictions: async () => (await api('/c2/restrictions')).filter(r => r.providerCode === code),
     audit: () => api(`/provider-management/${encodeURIComponent(code)}/audit`)
 };
-const RENDER = {appetites: renderAppetites, usage: renderUsage, balances: renderBalances, reaches: renderReaches, limits: renderLimits, fees: renderFees, preferences: renderPreferences, agreements: renderAgreements, schedules: renderSchedules, exclusions: renderExclusions, approvals: renderApprovals, restrictions: renderRestrictions, audit: renderAudit};
+const RENDER = {appetites: renderAppetites, usage: renderUsage, balances: renderBalances, reaches: renderReaches, limits: renderLimits, fees: renderFees, agreements: renderAgreements, schedules: renderSchedules, exclusions: renderExclusions, approvals: renderApprovals, restrictions: renderRestrictions, audit: renderAudit};
 
 // silent：重读期间保留已显示的内容，不先换成「正在加载…」
 async function activate(tab, silent = false) {
@@ -896,36 +866,6 @@ $('feesView').addEventListener('submit', async e => {
     try{await api('/c7/fees',{method:'PUT',body:JSON.stringify({revision:feeListing.revision,index:previous?.index??null,fee})});markChanged();feeGood=`${fee.currency} / ${fee.charge} 手续费行已保存。`;await activate('fees',true);}
     catch(failure){error.textContent=failure.message;save.disabled=false;}
 });
-$('preferencesView').addEventListener('click', async e => {
-    if(e.target.closest('[data-preference-new]')){renderPreferenceForm();return;}
-    if(e.target.closest('[data-preference-cancel]')){closeTabEditor('preferenceFormPanel');return;}
-    const edit=e.target.closest('[data-preference-edit]');
-    if(edit){const entry=preferenceListing.rows.find(item=>item.index===Number(edit.dataset.preferenceEdit)&&item.rule.provider===code);if(entry){renderPreferenceForm(entry);}return;}
-    const remove=e.target.closest('[data-preference-delete]');
-    if(!remove)return;
-    const index=Number(remove.dataset.preferenceDelete);
-    const entry=preferenceListing.rows.find(item=>item.index===index&&item.rule.provider===code);
-    if(!entry||!confirm(`确定删除 ${code} 的偏好规则 #${index+1}？`))return;
-    remove.disabled=true;
-    try{await api('/c8/rules/delete',{method:'POST',body:JSON.stringify({revision:preferenceListing.revision,index})});markChanged();preferenceGood=`偏好规则 #${index+1} 已删除。`;await activate('preferences',true);}
-    catch(error){$('preferencePageError').textContent=error.message;remove.disabled=false;}
-});
-$('preferencesView').addEventListener('submit',async e=>{
-    if(e.target.id!=='providerPreferenceForm')return;
-    e.preventDefault();
-    const form=e.target,error=$('preferenceFormError'),values=Object.fromEntries(new FormData(form).entries());
-    const index=$('preferenceFormPanel').dataset.index;
-    const previous=index===''?null:preferenceListing.rows.find(item=>item.index===Number(index)&&item.rule.provider===code);
-    if(index!==''&&!previous){error.textContent='规则已变化，请刷新后重试';return;}
-    const clean=value=>value?.trim()?value.trim().toUpperCase():null;
-    const rule={provider:code,currency:clean(values.currency),country:clean(values.country),region:clean(values.region),minUsd:values.minUsd===''?null:Number(values.minUsd),maxUsd:values.maxUsd===''?null:Number(values.maxUsd),paymentType:values.paymentType||null,segment:clean(values.segment),points:Number(values.points)};
-    if(!Number.isInteger(rule.points)||rule.points<1||rule.points>100){error.textContent='奖励分数必须为 1–100 的整数';return;}
-    if(rule.minUsd!==null&&(!Number.isFinite(rule.minUsd)||rule.minUsd<0)){error.textContent='金额下限必须为非负数字';return;}
-    if(rule.maxUsd!==null&&(!Number.isFinite(rule.maxUsd)||rule.maxUsd<0||(rule.minUsd!==null&&rule.maxUsd<rule.minUsd))){error.textContent='金额上限必须非负且不小于下限';return;}
-    const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
-    try{await api('/c8/rules',{method:'PUT',body:JSON.stringify({revision:preferenceListing.revision,index:previous?.index??null,rule})});markChanged();preferenceGood=`${rule.currency||'全部币种'} 偏好规则已保存。`;await activate('preferences',true);}
-    catch(failure){error.textContent=failure.message;save.disabled=false;}
-});
 $('agreementsView').addEventListener('click',async e=>{
     if(e.target.closest('[data-agreement-mtd-edit]')){openTabEditor('providerAgreementMtdForm');return;}
     if(e.target.closest('[data-agreement-new]')){renderAgreementForm();return;}
@@ -1123,6 +1063,8 @@ $('usageView').addEventListener('click', async e => {
 const initial = params.get('tab');
 if (initial === 'reaches') location.replace(`/c3.html?provider=${encodeURIComponent(code)}`);
 if (initial === 'restrictions') location.replace('/c2.html');
+// 偏好规则已统一到 C8 页面：旧链接（tab=preferences）跳转到 C8 并带上合作方筛选
+if (initial === 'preferences') location.replace(`/c8.html?provider=${encodeURIComponent(code)}`);
 state.tab = TABS.includes(initial) ? initial : 'base';
 reloadIfChangedSinceLoad();
 // 浏览器「后退」回到本页（如到 C1 业务准入页维护后返回）时，页面来自往返缓存、脚本不会重新执行，看到的还是离开时的数据：

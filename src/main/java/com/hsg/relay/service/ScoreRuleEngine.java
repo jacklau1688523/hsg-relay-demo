@@ -8,12 +8,13 @@ import org.springframework.stereotype.Service;
 import java.util.*;
 
 /**
- * 评分规则引擎（ruleType = SCORE，matchMode = FIRST_MATCH）。只做三件事：编译校验、发布前检查、求值。
+ * 评分规则引擎（ruleType = SCORE）。只做三件事：编译校验、发布前检查、求值。
  * <ul>
  *   <li>评分组的条件就是现有条件树 {@link ExpressionService.Node}（FIELD / FUNCTION / GROUP + AND/OR），
  *       由 {@link ExpressionService} 编译和求值，这里不另写一套解析；</li>
- *   <li>FIRST_MATCH：按 priority 升序逐个判断已启用的评分组，第一个命中的组给出分数，后面的不再判断；</li>
- *   <li>没有任何评分组命中时返回 NOT_MATCHED（score 为 null），不默认满分、也不给任意分数。</li>
+ *   <li>FIRST_MATCH（C5）：按 priority 升序逐个判断已启用的评分组，第一个命中的组给出分数，后面的不再判断；</li>
+ *   <li>SUM_MATCH（C8）：遍历全部适用且已启用的评分组，命中的奖励分累加后封顶（scoreRange.max），一个都没命中得 0 分（仍是 SCORED）；</li>
+ *   <li>FIRST_MATCH 没有任何评分组命中时返回 NOT_MATCHED（score 为 null），不默认满分、也不给任意分数。</li>
  * </ul>
  * 引擎本身不感知 C5：可用的条件输入字段、发布前探测用的取值范围都由调用方传入。
  */
@@ -21,9 +22,15 @@ import java.util.*;
 public class ScoreRuleEngine {
     public static final String RULE_TYPE = "SCORE";
     public static final String MATCH_MODE = "FIRST_MATCH";
+    /** 累计匹配：全部适用且启用的评分组都判断，命中的奖励分累加后封顶（C8）。 */
+    public static final String SUM_MATCH = "SUM_MATCH";
     public static final int MAX_GROUPS = 50;
     public static final int MAX_PROVIDERS_PER_GROUP = 500;
     private static final int MIN_SCORE = 0, MAX_SCORE = 100;
+
+    public static boolean isSumMatch(ScoreRule rule) {
+        return rule != null && SUM_MATCH.equals(rule.matchMode());
+    }
 
     private final ExpressionService expressions;
 
@@ -52,7 +59,9 @@ public class ScoreRuleEngine {
     public Prepared compile(ScoreRule rule, int version, Set<String> allowedInputs) {
         if (rule == null) throw new IllegalArgumentException("评分规则不能为空");
         if (!RULE_TYPE.equals(rule.ruleType())) throw new IllegalArgumentException("评分规则的规则类型必须为 " + RULE_TYPE);
-        if (!MATCH_MODE.equals(rule.matchMode())) throw new IllegalArgumentException("评分规则的匹配方式必须为 " + MATCH_MODE);
+        boolean sum = isSumMatch(rule);
+        if (!MATCH_MODE.equals(rule.matchMode()) && !sum)
+            throw new IllegalArgumentException("评分规则的匹配方式必须为 " + MATCH_MODE + " 或 " + SUM_MATCH);
         ScoreRule.ScoreRange range = rule.scoreRange();
         if (range == null || range.min() == null || range.max() == null || range.min() < MIN_SCORE || range.max() > MAX_SCORE || range.min() >= range.max())
             throw new IllegalArgumentException("分数范围必须在 " + MIN_SCORE + "–" + MAX_SCORE + " 之间，且最小值小于最大值");
@@ -76,7 +85,8 @@ public class ScoreRuleEngine {
             Integer score = g.result().score();
             if (score < range.min() || score > range.max())
                 throw new IllegalArgumentException(where + "：分数 " + score + " 超出合法范围 " + range.min() + "–" + range.max() + "，不能发布");
-            if (g.condition() == null) throw new IllegalArgumentException(where + "：条件不能为空");
+            // 累计模式下允许没有条件（＝对适用合作方的全部交易加分，发布前检查会提示）；首个命中模式下条件必填
+            if (g.condition() == null && !sum) throw new IllegalArgumentException(where + "：条件不能为空");
             // 适用合作方：ALL 不维护清单；SELECTED 至少一个、不重复、不为空串
             if (!ScoreRule.SCOPE_ALL.equals(g.providerScope()) && !ScoreRule.SCOPE_SELECTED.equals(g.providerScope()))
                 throw new IllegalArgumentException(where + "：适用合作方（providerScope）须为 ALL 或 SELECTED");
@@ -90,6 +100,10 @@ public class ScoreRuleEngine {
                 if (g.providerCodes().size() > MAX_PROVIDERS_PER_GROUP)
                     throw new IllegalArgumentException(where + "：一个评分组最多绑定 " + MAX_PROVIDERS_PER_GROUP + " 个合作方");
             }
+            if (g.condition() == null) {
+                if (Boolean.TRUE.equals(g.enabled())) enabled.add(new PreparedGroup(g, null));
+                continue;
+            }
             String error = null;
             ExpressionService.Compiled compiled = null;
             try {
@@ -101,7 +115,7 @@ public class ScoreRuleEngine {
             for (String field : expressions.referencedFields(g.condition()))
                 if (allowedInputs != null && !allowedInputs.contains(field))
                     throw new IllegalArgumentException(where + "：条件引用了字段 " + field + "，" + rule.ruleCode()
-                            + " 评分条件只能使用 " + String.join("、", allowedInputs) + "；c5SpeedScore 是评分结果，不能作为评分条件");
+                            + " 评分条件只能使用 " + String.join("、", allowedInputs) + "；评分结果不能作为评分条件");
             if (Boolean.TRUE.equals(g.enabled())) enabled.add(new PreparedGroup(g, compiled));
         }
         enabled.sort(Comparator.comparingInt(g -> g.group().priority()));
@@ -129,6 +143,7 @@ public class ScoreRuleEngine {
         if (!prepared.enabledRule())
             return new ScoreResult(ruleCode, "RULE_DISABLED", null, null, prepared.version(), List.of(),
                     "评分规则 " + ruleCode + " 已停用，不参与评分", Map.of());
+        if (isSumMatch(prepared.rule())) return evaluateSum(prepared, variables, context, applicable);
         List<ScoreResult.GroupOutcome> outcomes = new ArrayList<>();
         int skipped = 0;
         for (PreparedGroup g : prepared.enabled()) {
@@ -155,6 +170,53 @@ public class ScoreRuleEngine {
         String skippedNote = skipped == 0 ? "" : "；其中 " + skipped + " 个评分组因合作方不适用被跳过（" + NOT_APPLICABLE + "）";
         return new ScoreResult(ruleCode, "NOT_MATCHED", null, null, prepared.version(), List.copyOf(outcomes),
                 "评分规则 " + ruleCode + "（v" + prepared.version() + "）没有评分组命中" + skippedNote + "：这是配置异常，未给出分数（不默认满分）", Map.of());
+    }
+
+    public static final String DETAILS_RAW_SUM = "rawSum", DETAILS_HIT_COUNT = "hitCount", DETAILS_CAPPED = "capped";
+
+    /**
+     * 累计匹配（SUM_MATCH）：遍历全部已启用的评分组——不适用的跳过（NOT_APPLICABLE），适用的执行条件，命中的奖励分累加。
+     * 每个评分组最多计一次；顺序不影响结果；全部判断完后按 scoreRange.max 封顶。一个都没命中也是 SCORED、得 0 分（这不是过滤规则）。
+     * 全部评分组都在结果清单里（命中的、未命中的、不适用的），命中的奖励明细不因封顶而丢弃。
+     * 条件求值出错时异常原样向上抛出，由调用方决定如何记录，不会当成未命中。
+     */
+    ScoreResult evaluateSum(Prepared prepared, Map<String, Object> variables, RuleExecutionContext context,
+                            java.util.function.Predicate<ScoreRule.Group> applicable) {
+        String ruleCode = prepared.rule().ruleCode();
+        List<ScoreResult.GroupOutcome> outcomes = new ArrayList<>();
+        int total = 0, hits = 0, skipped = 0;
+        String firstHit = null;
+        for (PreparedGroup g : prepared.enabled()) {
+            ScoreRule.Group group = g.group();
+            String readable = g.condition() == null ? "（无条件）" : g.condition().readable();
+            if (applicable != null && !applicable.test(group)) {
+                skipped++;
+                outcomes.add(new ScoreResult.GroupOutcome(g.code(), group.name(), group.priority(), group.result().score(), null,
+                        readable, NOT_APPLICABLE + "：当前合作方不在该评分组的适用范围内（" + group.providerText() + "），跳过",
+                        group.providerScope(), group.providerCodes(), false));
+                continue;
+            }
+            // 没有条件 ＝ 对适用合作方的全部交易加分（发布前检查已提示过这是无条件奖励）
+            boolean matched = g.condition() == null || expressions.evaluate(g.condition(), variables, context, ruleCode + " 评分组 " + g.code()).matched();
+            if (matched) {
+                total += group.result().score();
+                hits++;
+                if (firstHit == null) firstHit = g.code();
+            }
+            outcomes.add(new ScoreResult.GroupOutcome(g.code(), group.name(), group.priority(), group.result().score(), matched,
+                    readable, matched ? "命中，累加 " + group.result().score() + " 分" : "未命中",
+                    group.providerScope(), group.providerCodes(), true));
+        }
+        int cap = prepared.rule().scoreRange().max();
+        int score = Math.min(cap, total);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put(DETAILS_RAW_SUM, total);
+        details.put(DETAILS_HIT_COUNT, hits);
+        details.put(DETAILS_CAPPED, total > cap);
+        details.put("cap", cap);
+        String message = hits == 0 ? "评分规则 " + ruleCode + "（v" + prepared.version() + "）没有评分组命中，得分 0" + (skipped == 0 ? "" : "；" + skipped + " 个评分组因合作方不适用被跳过")
+                : "命中 " + hits + " 个评分组，累计 " + total + " 分" + (total > cap ? "，封顶后 " + score + " 分" : "");
+        return new ScoreResult(ruleCode, "SCORED", score, firstHit, prepared.version(), List.copyOf(outcomes), message, details);
     }
 
     /** 发布前检查的结果：errors 任一条存在就不能发布；warnings 需要发布人明确确认。 */
@@ -184,6 +246,7 @@ public class ScoreRuleEngine {
      * 同一个合作方绑定多个评分组是正常用法（如延迟 0 / 1 / ≥2 各一组），不算冲突。
      */
     public PublishCheck checkForPublish(Prepared prepared, Map<String, List<Object>> probeDomain, java.util.Set<String> knownProviders) {
+        if (isSumMatch(prepared.rule())) return checkSumForPublish(prepared, probeDomain, knownProviders);
         List<String> errors = new ArrayList<>(), warnings = new ArrayList<>();
         if (prepared.enabled().isEmpty())
             errors.add("没有已启用的评分组：发布后所有候选都得不到分数");
@@ -276,6 +339,165 @@ public class ScoreRuleEngine {
         summary.put("groupHits", hits);
         summary.put("uncoveredExamples", uncovered.stream().limit(20).map(String::valueOf).toList());
         return new PublishCheck(List.copyOf(errors), List.copyOf(warnings), summary);
+    }
+
+    /** 累计匹配（C8）发布前检查的辅助：把条件树里的字段条件按字段归并。 */
+    private record Constraint(String field, String operator, Object value) {
+    }
+
+    /**
+     * 累计匹配（SUM_MATCH）的发布前检查。与 FIRST_MATCH 不同：多个评分组同时命中是累计机制的本意，不是配置错误，
+     * 所以不做覆盖缺口、遮蔽、ALL 先于 SELECTED 的检查。
+     * <ul>
+     *   <li>错误：没有已启用的评分组；指定合作方里有不存在的编码；同一字段的下限大于上限（含边界相等且都是开区间）；
+     *       受益人地区与受益行国家不一致（地区编码须以国家编码开头）；</li>
+     *   <li>提示：没有条件的评分组（＝对适用合作方的全部交易无条件加分）；条件树里用了 OR（C8 的业务口径是已配置条件全部满足，默认 AND）；
+     *       条件相同且适用合作方重叠的评分组（同一笔交易会被分别累计）。</li>
+     * </ul>
+     * 结构、分数、字段与函数合法性已在 {@link #compile} 里检查。summary.groupHits 是可枚举取值范围内各评分组的命中次数。
+     */
+    PublishCheck checkSumForPublish(Prepared prepared, Map<String, List<Object>> probeDomain, java.util.Set<String> knownProviders) {
+        List<String> errors = new ArrayList<>(), warnings = new ArrayList<>();
+        List<PreparedGroup> enabled = prepared.enabled();
+        if (enabled.isEmpty()) errors.add("没有已启用的评分组：发布后所有候选的偏好得分都是 0");
+        for (PreparedGroup g : enabled) {
+            ScoreRule.Group group = g.group();
+            if (group.appliesToAll() || knownProviders == null) continue;
+            List<String> unknown = group.providerCodes().stream().filter(code -> !knownProviders.contains(code)).toList();
+            if (!unknown.isEmpty())
+                errors.add("评分组 " + g.code() + "：适用合作方里有不存在的合作方编码 " + String.join("、", unknown) + "，请重新选择");
+        }
+        for (PreparedGroup g : enabled) {
+            List<Constraint> constraints = new ArrayList<>();
+            boolean[] hasOr = {false};
+            collect(g.group().condition(), false, constraints, hasOr);
+            if (g.group().condition() == null)
+                warnings.add("评分组 " + g.code() + "（" + g.group().name() + "）没有任何限制条件：这是无条件奖励规则，适用合作方（" + g.group().providerText()
+                        + "）的每笔交易都会加 " + g.group().result().score() + " 分");
+            if (hasOr[0])
+                warnings.add("评分组 " + g.code() + "（" + g.group().name() + "）的条件里使用了 OR：C8 的业务口径是已配置的条件全部满足（AND），"
+                        + "OR 会让任一条件满足就加分，请用模拟试算确认这是预期的偏好");
+            String where = "评分组 " + g.code() + "（" + g.group().name() + "）";
+            Map<String, List<Constraint>> byField = new LinkedHashMap<>();
+            for (Constraint c : constraints) byField.computeIfAbsent(c.field(), k -> new ArrayList<>()).add(c);
+            for (var e : byField.entrySet()) checkBounds(where, e.getKey(), e.getValue(), errors);
+            checkRegionCountry(where, byField.get(COUNTRY_FIELD), byField.get(REGION_FIELD), errors);
+        }
+        // 条件相同且适用合作方重叠：同一笔交易两个评分组都会命中并分别累计（按业务定义不算错误，提示确认）
+        for (int j = 0; j < enabled.size(); j++) {
+            ScoreRule.Group later = enabled.get(j).group();
+            for (int i = 0; i < j; i++) {
+                ScoreRule.Group earlier = enabled.get(i).group();
+                String a = enabled.get(i).condition() == null ? null : enabled.get(i).condition().expression();
+                String b = enabled.get(j).condition() == null ? null : enabled.get(j).condition().expression();
+                if (!Objects.equals(a, b)) continue;
+                List<String> overlap = earlier.appliesToAll() || later.appliesToAll() ? List.of()
+                        : earlier.providerCodes().stream().filter(later.providerCodes()::contains).toList();
+                if (earlier.appliesToAll() || later.appliesToAll() || !overlap.isEmpty())
+                    warnings.add("评分组 " + later.groupCode() + " 与 " + earlier.groupCode() + " 的条件相同且适用合作方重叠"
+                            + (overlap.isEmpty() ? "" : "（" + String.join("、", overlap) + "）") + "：同一笔交易会分别累计两者的奖励分（"
+                            + earlier.result().score() + " + " + later.result().score() + "），如非有意请删除或修改其中一个");
+            }
+        }
+        // 可枚举取值范围内各评分组的命中次数（不看适用合作方）
+        Map<String, Long> hits = new LinkedHashMap<>();
+        enabled.forEach(g -> hits.put(g.code(), 0L));
+        List<String> names = new ArrayList<>();
+        Map<String, List<Object>> domain = probeDomain == null ? Map.of() : probeDomain;
+        for (PreparedGroup g : enabled) {
+            if (g.condition() == null || !g.condition().functions().isEmpty()) continue;
+            for (String field : expressions.referencedFields(g.group().condition()))
+                if (domain.containsKey(field) && !names.contains(field)) names.add(field);
+        }
+        long combinations = probeHits(names, domain, 0, new LinkedHashMap<>(), enabled, hits);
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("probeCombinations", combinations);
+        summary.put("groupHits", hits);
+        summary.put("unverifiableGroups", enabled.stream().filter(g -> g.condition() == null || !g.condition().functions().isEmpty()
+                || !domain.keySet().containsAll(expressions.referencedFields(g.group().condition()))).map(PreparedGroup::code).toList());
+        return new PublishCheck(List.copyOf(errors), List.copyOf(warnings), summary);
+    }
+
+    private static final String COUNTRY_FIELD = "beneficiaryBankCountry", REGION_FIELD = "beneficiaryRegion";
+
+    /** 收集条件树里的字段条件；遇到 OR 记录 hasOr。 */
+    private static void collect(ExpressionService.Node node, boolean underOr, List<Constraint> out, boolean[] hasOr) {
+        if (node == null) return;
+        boolean or = underOr || "OR".equals(node.logic());
+        if (node.children() != null && !node.children().isEmpty()) {
+            node.children().forEach(child -> collect(child, or, out, hasOr));
+            return;
+        }
+        if (or) hasOr[0] = true;
+        if (node.field() != null && node.operator() != null) out.add(new Constraint(node.field(), node.operator(), node.value()));
+    }
+
+    /** 同一字段的下限（GT/GTE）不得大于上限（LT/LTE）；上下限都按十进制数比较（金额用 BigDecimal，不用浮点）。 */
+    private static void checkBounds(String where, String field, List<Constraint> list, List<String> errors) {
+        java.math.BigDecimal minLower = null, maxUpper = null;
+        boolean exclusive = false;
+        for (Constraint c : list) {
+            java.math.BigDecimal v = decimal(c.value());
+            if (v == null) continue;
+            if ("GTE".equals(c.operator()) || "GT".equals(c.operator())) {
+                if (minLower == null || v.compareTo(minLower) < 0) minLower = v;
+                exclusive |= "GT".equals(c.operator());
+            } else if ("LTE".equals(c.operator()) || "LT".equals(c.operator())) {
+                if (maxUpper == null || v.compareTo(maxUpper) > 0) maxUpper = v;
+                exclusive |= "LT".equals(c.operator());
+            }
+        }
+        if (minLower == null || maxUpper == null) return;
+        if (minLower.compareTo(maxUpper) > 0 || minLower.compareTo(maxUpper) == 0 && exclusive)
+            errors.add(where + "：字段 " + field + " 的下限 " + minLower.toPlainString() + " 大于上限 " + maxUpper.toPlainString() + "（上下限均为包含边界）");
+    }
+
+    /** 指定了受益人地区时，地区编码须以受益行国家的编码为前缀（沿用现有国家 / 地区字典的编码规则，不另造编码）。 */
+    private static void checkRegionCountry(String where, List<Constraint> countries, List<Constraint> regions, List<String> errors) {
+        List<String> countryValues = values(countries), regionValues = values(regions);
+        if (countryValues.isEmpty() || regionValues.isEmpty()) return;
+        List<String> bad = regionValues.stream().filter(region -> countryValues.stream().noneMatch(region::startsWith)).toList();
+        if (!bad.isEmpty())
+            errors.add(where + "：受益人地区 " + String.join("、", bad) + " 不属于受益行国家 " + String.join("、", countryValues) + "，请核对国家与地区编码");
+    }
+
+    /** EQ 的单个值 / IN 的取值清单（只取确定取值）。 */
+    private static List<String> values(List<Constraint> list) {
+        if (list == null) return List.of();
+        List<String> out = new ArrayList<>();
+        for (Constraint c : list) {
+            if ("EQ".equals(c.operator()) && c.value() != null) out.add(String.valueOf(c.value()));
+            else if ("IN".equals(c.operator()) && c.value() instanceof Collection<?> items) items.forEach(i -> out.add(String.valueOf(i)));
+        }
+        return out;
+    }
+
+    private static java.math.BigDecimal decimal(Object value) {
+        try {
+            return value == null ? null : new java.math.BigDecimal(String.valueOf(value));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /** 深度优先穷举探测取值，累计每个可验证评分组的命中次数。 */
+    private long probeHits(List<String> names, Map<String, List<Object>> domain, int depth, Map<String, Object> current,
+                           List<PreparedGroup> enabled, Map<String, Long> hits) {
+        if (depth == names.size()) {
+            for (PreparedGroup g : enabled)
+                if (g.condition() != null && g.condition().functions().isEmpty()
+                        && domain.keySet().containsAll(expressions.referencedFields(g.group().condition()))
+                        && expressions.evaluate(g.condition(), current, null, "发布校验 " + g.code()).matched())
+                    hits.merge(g.code(), 1L, Long::sum);
+            return 1;
+        }
+        long total = 0;
+        for (Object option : domain.get(names.get(depth))) {
+            current.put(names.get(depth), option);
+            total += probeHits(names, domain, depth + 1, current, enabled, hits);
+        }
+        current.remove(names.get(depth));
+        return total;
     }
 
     /** 适用合作方相关检查：编码有效性、同条件下被 ALL / 更大范围盖住的评分组、ALL 先于 SELECTED 的提示、没有任何适用评分组的合作方。 */
