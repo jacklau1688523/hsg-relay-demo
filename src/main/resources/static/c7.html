@@ -105,6 +105,30 @@
         }
 
         .row-selected {
+        /* ---- 综合成本评分（元数据链路）页签 ---- */
+        .chain {display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:6px 0 2px}
+        .chain .node {flex:1 1 160px;min-width:160px;border:1px solid var(--line, #d9dee7);border-radius:8px;padding:10px 12px;background:#fff}
+        .chain .node b {display:block;font-size:12px;color:#2d3748}
+        .chain .node code {font-size:12px;color:#1a56db}
+        .chain .node small {display:block;margin-top:4px;color:#6b7280;line-height:1.4}
+        .chain .arrow {align-self:center;color:#9ca3af;font-size:16px}
+        .chain .phase {border-color:#c7d7f5;background:#f5f8ff}
+        .chain .context {border-color:#b9dfcf;background:#f1faf5}
+        .modebar {display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+        .modebar b {color:#1a56db}
+        .tag {display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;border:1px solid #d9dee7;background:#f8fafc;color:#475569}
+        .tag.ok {border-color:#86c7a3;background:#effaf3;color:#16794a}
+        .tag.bad {border-color:#e3a3a3;background:#fdf1f1;color:#a11d1d}
+        .tag.ctx {border-color:#8fc9ae;background:#effaf4;color:#0f6b45}
+        code.mono {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+        .kv {display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:13px}
+        .kv .k {color:#6b7280}
+        .field-table td.dep {font-size:12px;color:#6b7280}
+        .field-table td.res {font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#0f6b45;white-space:pre-wrap}
+        .cost-table td, .cost-table th {font-size:12px;vertical-align:top}
+        .cost-table tr.eligible td:first-child {border-left:3px solid #1a56db}
+        .cost-table tr.dropped td {color:#6b7280;background:#fafafa}
+        .readonly-note {font-size:12px;color:#6b7280}
             background: #edf5ff
         }
 
@@ -218,10 +242,11 @@
                 </div>
             </div>
             <div class="tabs">
-                <button class="tab sel">手续费配置查询</button>
+                <button class="tab sel" data-tab="fees">手续费配置 / 单合作方试算</button>
+                <button class="tab" data-tab="score">综合成本评分（元数据链路）</button>
                 <span class="muted" id="revision" style="align-self:center"></span></div>
             <div id="pageError" class="err" role="alert"></div>
-            <div class="c7-grid">
+            <div class="c7-grid" id="tabFees">
                 <section>
                     <div class="panel">
                         <div class="filterbar">
@@ -311,6 +336,60 @@
                         </div>
                     </div>
                 </aside>
+            </div>
+            <!-- ============ 综合成本评分（元数据链路）：全部结果为动态元数据字段，由字段解析器计算；不使用业务函数库与函数节点 ============ -->
+            <div id="tabScore" class="hidden">
+                <section>
+                    <div class="panel">
+                        <div class="modebar"><h2 style="margin:0">C7 综合成本评分</h2>
+                            <span>评分模式 <b id="scoreMode">RELATIVE_COST</b></span><span class="tag">只读</span><span class="tag">规则 C7</span>
+                            <span class="tag">执行域 CANDIDATE / CONTEXT</span><span class="muted" id="metaCount"></span></div>
+                        <div class="readonly-note">成本公式 estimatedTotalCostHkd＝providerFeeHkd＋telegraphFeeHkd＋intermediaryFeeHkd＋fxCostHkd 与相对评分公式
+                            c7CostScore＝100 × minEligibleCostHkd ÷ estimatedTotalCostHkd 由系统解析器实现，只读，不能被 AND / OR 条件绕过；合作方费用仍在合作方手续费配置中维护，此处不新增第二套手续费配置。
+                        </div>
+                        <div class="chain" id="chain"></div>
+                        <div class="notice">阶段顺序由 C7 执行器调度：第一阶段 CANDIDATE_COST 逐个候选算成本 → 第二阶段 CONTEXT_AGGREGATE（聚合屏障：全部合格候选成本完成后，每次决策只聚合一次）→
+                            第三阶段 CANDIDATE_SCORE 逐个合格候选用同一个最低成本算分。被 C1 / C2 / C3 / C4 / C6 / C10 剔除的候选不进入成本集合、不评分；C7 本身不剔除候选。
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="rulebar"><h2 style="margin:0">成本元数据</h2><span class="muted">元数据中心只保存字段定义，不保存实时金额；「实际解析结果」列由下方全链路试算回填</span></div>
+                        <div class="tablewrap">
+                            <table class="field-table">
+                                <thead><tr><th>中文名称</th><th>字段编码</th><th>执行域</th><th>类型</th><th>Resolver</th><th>来源 / 计算依赖</th><th>实际解析结果</th></tr></thead>
+                                <tbody id="metaRows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="rulebar"><h2 style="margin:0">全链路模拟试算（只读）</h2><span class="muted">走真实路由链路 C1–C10 ＋ C7 元数据计算链路，不保存决策记录、不修改配置</span></div>
+                        <form id="chainForm">
+                            <div class="layout2">
+                                <div class="field"><label for="chClient">客户编号 *</label><input id="chClient" value="C10002" required></div>
+                                <div class="field"><label for="chDebit">扣账币种 *</label><select id="chDebit"></select></div>
+                                <div class="field"><label for="chPayment">交易币种 *</label><select id="chPayment"></select></div>
+                                <div class="field"><label for="chAmount">交易金额 *</label><input id="chAmount" type="number" min="0" step="0.01" value="10000" required></div>
+                                <div class="field"><label for="chCharge">扣费方式 *</label><select id="chCharge"><option>SHA</option><option>OUR</option><option>BEN</option></select></div>
+                                <div class="field"><label for="chCountry">受益行国家 / 地区 *</label><input id="chCountry" value="US"></div>
+                                <div class="field"><label for="chBic">受益行 BIC *</label><input id="chBic" value="CHASUS33"></div>
+                                <div class="field"><label for="chType">交易类型 *</label><select id="chType"><option>TRADE</option><option>TREASURY</option><option>INTRAGROUP</option><option>PAYROLL</option><option>FEE</option><option>REFUND</option><option>OTHER</option></select></div>
+                                <div class="field"><label for="chSegment">客户层级 *</label><select id="chSegment"><option>STANDARD</option></select></div>
+                                <div class="field"><label for="chValueDate">请求起息日</label><input id="chValueDate" type="date" value="2026-11-20"></div>
+                                <div class="field wide" style="grid-column:1 / -1"><label for="chAt">评估时间（HKT）</label><input id="chAt" type="datetime-local" step="1" value="2026-11-20T10:00:00"></div>
+                            </div>
+                            <div class="samples">
+                                <button type="button" class="btn secondary tiny" data-chain-sample="none">无需换汇（USD→USD）</button>
+                                <button type="button" class="btn secondary tiny" data-chain-sample="fx">合作方换汇（USD→AUD）</button>
+                                <button type="button" class="btn secondary tiny" data-chain-sample="weekend">周末换汇加点</button>
+                            </div>
+                            <button class="btn" id="chainRun" type="submit" style="width:100%;margin-top:15px">▶ 全链路试算</button>
+                        </form>
+                    </div>
+                    <div id="chainError" class="err" role="alert"></div>
+                    <div class="panel" id="chainResult">
+                        <div class="notice">点击「全链路试算」后，这里显示逐候选的四项费用（原币与港币）、HSG 汇率来源、最低成本来源、阶段记录与最终得分。</div>
+                    </div>
+                </section>
             </div>
             <div class="footer">HSG RELAY · C7 综合成本评分 · 演示环境</div>
         </div>

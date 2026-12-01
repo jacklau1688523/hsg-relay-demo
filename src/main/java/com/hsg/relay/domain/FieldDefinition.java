@@ -38,6 +38,9 @@ public class FieldDefinition {
     public String cachePolicy;
     @Column(length = 64)
     public String functionCode;
+    // 字段说明：来源、计算依赖（数据解析字段由系统登记，只读；请求提交的同名取值不采用）。非系统字段为空
+    @Column(length = 1000)
+    public String description;
     // 函数参数绑定 JSON：参数编码 → 受控路径（"$candidate.providerCode"）或字面量
     @Column(length = 4000)
     public String argumentBindings;

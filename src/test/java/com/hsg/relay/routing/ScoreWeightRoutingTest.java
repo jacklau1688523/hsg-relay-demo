@@ -164,14 +164,16 @@ class ScoreWeightRoutingTest {
         acceptStandard("PROV-GD");
         var r = run();
         // 过滤失败仍计算可获得的各项分值，但不参与总分排序。
+        // 例外：C7 是相对成本评分（CANDIDATE.c7CostScore 以合格候选最低成本为基准），被剔除的候选不进入成本集合、不评分，只保留参考成本。
         RoutingService.Candidate gd = candidate(r, "PROV-GD");
         RoutingService.Candidate ho = candidate(r, "PROV-HO");
         assertThat(gd.passed).isFalse();
         assertThat(ho.passed).isFalse();
         assertThat(ho.c5Score).isEqualTo(100);
-        assertThat(ho.scores).containsKeys("C5", "C7", "C8", "C9");
+        assertThat(ho.scores).containsKeys("C5", "C8", "C9").doesNotContainKey("C7");
         assertThat(ho.estimatedCostHkd).isNotNull();
-        assertThat(gd.scores).containsKeys("C7", "C8", "C9");
+        assertThat(ho.c7Status).isEqualTo(C7CostScoreService.NOT_ELIGIBLE);
+        assertThat(gd.scores).containsKeys("C8", "C9").doesNotContainKey("C7");
         assertThat(gd.scores).doesNotContainKey("C5"); // 无覆盖行，C5 缺少计算所需的截单与日历数据
         for (RoutingService.Candidate c : List.of(gd, ho)) {
             assertThat(c.rank).isNull();

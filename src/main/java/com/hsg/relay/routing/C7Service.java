@@ -1,5 +1,7 @@
 package com.hsg.relay.routing;
 
+import com.hsg.relay.domain.FieldDefinition;
+import com.hsg.relay.repo.FieldDefinitionRepository;
 import com.hsg.relay.repo.ProviderRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,10 +22,12 @@ public class C7Service {
     private static final ZoneId HK = ZoneId.of("Asia/Hong_Kong");
     private final RoutingService routing;
     private final ProviderRepository providers;
+    private final FieldDefinitionRepository fieldDefs;
 
-    public C7Service(RoutingService r, ProviderRepository p) {
+    public C7Service(RoutingService r, ProviderRepository p, FieldDefinitionRepository fieldDefs) {
         routing = r;
         providers = p;
+        this.fieldDefs = fieldDefs;
     }
 
     public record FeeRow(int index, Fee fee) {
@@ -105,6 +109,32 @@ public class C7Service {
             if (f.maximum().compareTo(f.minimum()) < 0)
                 throw new IllegalArgumentException("最高手续费不可小于最低手续费");
         }
+    }
+
+    /** C7 评分元数据（页面展示用）：评分模式、计算链路、字段定义；全部只读。 */
+    public record Metadata(String rule, String scoreMode, boolean readonly, List<String> chain, List<FieldView> fields) {
+    }
+
+    /** 一个 C7 元数据字段的展示视图：中文名、编码、作用域、类型、解析器、来源与计算依赖、是否集合、是否已登记。 */
+    public record FieldView(String fieldCode, String fieldName, String executionScope, String dataType, String elementType, String resolverCode,
+                            String allowedRules, boolean readonly, String description, List<String> dependencies, boolean registered) {
+    }
+
+    public Metadata metadata() {
+        List<String> chain = List.of("CANDIDATE.providerFeeHkd + telegraphFeeHkd + intermediaryFeeHkd + fxCostHkd",
+                "→ CANDIDATE.estimatedTotalCostHkd", "→ CONTEXT.eligibleCandidateCostsHkd", "→ CONTEXT.minEligibleCostHkd", "→ CANDIDATE.c7CostScore");
+        List<FieldView> views = new ArrayList<>();
+        for (C7Metadata.Field f : C7Metadata.FIELDS) {
+            FieldDefinition existing = fieldDefs.findById(f.code()).orElse(null);
+            views.add(new FieldView(f.code(), existing == null ? f.name() : existing.fieldName, f.scope(), f.dataType(), f.collection() ? "DECIMAL" : null,
+                    f.resolver(), "C7", true, f.description(), f.dependencies(), existing != null));
+        }
+        return new Metadata(C7Metadata.RULE, C7Metadata.SCORE_MODE, true, chain, views);
+    }
+
+    /** 全链路只读试算：真实路由链路（含 C7 三阶段），不保存决策记录。 */
+    public RoutingService.Result simulateChain(RoutingService.Request in) {
+        return routing.preview(in);
     }
 
     public Simulation simulate(Input in) {

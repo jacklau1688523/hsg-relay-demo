@@ -41,13 +41,16 @@ public class RoutingService {
     private final com.hsg.relay.service.ScoreRuleService scoreRules;
     // C6 限额规则（已发布版本的执行器）。C6RuleService 依赖本服务读路由配置，这里延迟注入避免构造环
     private final C6RuleService c6Rules;
+    // C7 综合成本评分执行器：三阶段调度，数值全部由元数据字段解析器计算
+    private final C7CostScoreService c7Scoring;
 
     public RoutingService(RoutingDocumentRepository d, ObjectMapper j, ProviderRepository p, ClientProfileRepository cl, RuleAuditRepository a, C1Service c1, C2Service c2, C3ConditionService c3Conditions,
                           C5ScoreService c5Scoring, RouteRankingService ranking,
                           com.hsg.relay.service.CheckSwitchService checkSwitches,
                           C4DecisionService c4Decision, NostroPositionService nostroPositions, C8ScoreService c8Scoring, C9ScoreService c9Scoring, CommercialMtdService c9Mtd, com.hsg.relay.service.ScoreRuleService scoreRules,
-                          @org.springframework.context.annotation.Lazy C6RuleService c6Rules) {
+                          @org.springframework.context.annotation.Lazy C6RuleService c6Rules, C7CostScoreService c7Scoring) {
         docs = d;
+        this.c7Scoring = c7Scoring;
         this.c8Scoring = c8Scoring;
         this.c9Scoring = c9Scoring;
         this.c9Mtd = c9Mtd;
@@ -120,6 +123,17 @@ public class RoutingService {
         public String c9ScoreGroup;
         public Integer c9RuleVersion;
         public String c9Message;
+        // C7 综合成本评分（元数据字段链路）：c7CostScore 为 CANDIDATE.c7CostScore 的解析结果，仅 c7Status = SCORED 时有值；
+        // c7Cost 是本候选的成本明细（原币、汇率、各项港币金额、点差依据、配置版本）；被剔除的候选只有参考成本或没有成本
+        public String c7Status;
+        public BigDecimal c7Score;
+        public String c7Message;
+        public C7CostMetadataResolver.Cost c7Cost;
+        // 执行器交给 C7 解析器的该候选换汇点差及来源（C10 窗口判定结果），不对外输出
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        public BigDecimal fxSpreadBps;
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        public String fxBasis;
         @com.fasterxml.jackson.annotation.JsonIgnore
         public BigDecimal rawCost, rawScore;
     }
@@ -128,7 +142,8 @@ public class RoutingService {
                          List<Candidate> alternatives,
                          List<Candidate> candidates, ZonedDateTime nextFxWindow, long configRevision,
                          boolean simulation, boolean opsCheckRequired, List<String> messages,
-                         RouteRankingService.MatchInfo ranking, BigDecimal amountUsd) {
+                         RouteRankingService.MatchInfo ranking, BigDecimal amountUsd,
+                         C7CostScoreService.Summary c7) {
     }
 
     private String encode(Object o) {
@@ -289,10 +304,21 @@ public class RoutingService {
         List<String> errors = validateRequest(req, cv.config());
         Result result;
         if (!errors.isEmpty())
-            result = new Result(id, req == null ? null : req.paymentId(), "REFER", "INVALID_REQUEST", null, List.of(), List.of(), null, cv.revision(), true, true, errors, null, null);
+            result = new Result(id, req == null ? null : req.paymentId(), "REFER", "INVALID_REQUEST", null, List.of(), List.of(), null, cv.revision(), true, true, errors, null, null, null);
         else result = evaluate(req, cv, id);
         docs.save(new RoutingDocument("DECISION-" + id, cv.revision(), encode(Map.of("request", req == null ? Map.of() : req, "response", result, "decisionTime", decisionTime))));
         return result;
+    }
+
+    /**
+     * 只读试算：与 {@link #simulate} 走同一条 C1–C10 执行链路（含 C7 元数据计算链路），但不保存决策记录、不写台账、不占额。
+     * 供 C7 等规则页面的全链路试算使用。
+     */
+    public Result preview(Request req) {
+        ConfigView cv = config();
+        if (req == null || !validateRequest(req, cv.config()).isEmpty())
+            throw new IllegalArgumentException("试算请求无效：" + String.join("；", req == null ? List.of("请求不能为空") : validateRequest(req, cv.config())));
+        return evaluate(req, cv, "PREVIEW-" + UUID.randomUUID());
     }
 
     private List<String> validateRequest(Request r, RoutingConfig c) {
@@ -379,6 +405,13 @@ public class RoutingService {
                 c.nextFxWindow = c10.nextWindow();
                 check(c, "C10", checkSwitches.enabled("C10") && fx && !c10.passed() ? List.of(c10.reason()) : List.of(),
                         !checkSwitches.enabled("C10") ? "SKIPPED：C10 校验开关已关闭" : c10.open() != null ? c10.open() : "NONE".equals(venue) ? "无需换汇" : "无可执行窗口");
+                // 交给 C7 解析器的换汇点差：只取本次决策中该候选实际可用的窗口（C10 判定结果），不按候选自行推算
+                if (c10.open() != null) {
+                    c.fxSpreadBps = c10.totalSpreadBps();
+                    FxWindow w = c10.open();
+                    c.fxBasis = "外汇窗口 " + w.provider() + " " + w.debit() + "→" + w.payment() + " " + String.join("/", w.days()) + " " + w.start() + "–" + w.end()
+                            + "：点差 " + w.spreadBps().stripTrailingZeros().toPlainString() + "bps" + (w.extraBps().signum() > 0 ? " ＋ 非工作时段加点 " + w.extraBps().stripTrailingZeros().toPlainString() + "bps" : "");
+                }
                 c.passed = only(c).isEmpty();
                 if (reach != null) {
                     // C3 最终选中的覆盖行原样交给 C5 评分执行器：先算起息日（每个候选一次），再按已发布的评分规则取分
@@ -396,17 +429,6 @@ public class RoutingService {
                     c.c5Message = c5Score.message();
                     // 分数来自已发布的 C5 评分规则；不是 SCORED 就没有分数，不伪造 0 分或 100 分
                     if (c5Outcome.scored()) c.scores.put("C5", n(c5Score.score()));
-                }
-                // 评分与硬过滤独立：被剔除的候选也保留成本、偏好及履约分，供规则排查。
-                // 缺少手续费配置时不能伪造 C7；已通过过滤的候选仍按原口径报配置错误。
-                try {
-                    Fee fee = C7Calculator.feeFor(cfg.fees(), p.code, r.paymentCurrency(), r.chargeOption());
-                    BigDecimal spread = c10.open() == null ? BigDecimal.ZERO : c10.open().spreadBps().add(c10.open().extraBps());
-                    var c7 = C7Calculator.estimate(fee, amountHkd, rate(cfg, fee.feeCurrency()), spread);
-                    c.rawCost = c7.totalHkd();
-                    c.estimatedCostHkd = money(c.rawCost);
-                } catch (IllegalStateException missingFee) {
-                    if (c.passed || !missingFee.getMessage().startsWith("缺少手续费配置：")) throw missingFee;
                 }
                 // C8 偏好评分：取决策时间生效的已发布 C8 评分规则（SUM_MATCH），旧的合作方偏好配置不再参与（启动时已迁移为评分组）
                 var c8Score = c8Scoring.evaluate(p.code, r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment(), now.toLocalDateTime());
@@ -440,9 +462,27 @@ public class RoutingService {
         for (Candidate c : unscored)
             messages.add(c.providerCode + "：C5 评分不可计算（" + c.c5Status + " — " + c.c5Message + "），保留在候选清单但不参与排序；这不是 C5 剔除候选");
         List<Candidate> valid = new ArrayList<>(all.stream().filter(c -> c.passed && c.c5Score != null).toList());
-        // C7 相对成本以本次所有可估成本的候选为基准，不随过滤通过与否改变。
-        BigDecimal min = all.stream().map(c -> c.rawCost).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(BigDecimal.ZERO);
-        for (Candidate c : all) if (c.rawCost != null) c.scores.put("C7", money(C7Calculator.score(min, c.rawCost)));
+        // C7 综合成本评分：硬过滤已全部结束，由 C7 执行器按三阶段调度元数据解析器（成本 → 最低成本聚合 → 得分）。
+        // 相对成本只以通过全部硬过滤的合格候选为基准；被剔除的候选只有参考成本，不参与聚合、不评分。
+        // C7 不过滤候选，但合格候选的成本计算失败（缺手续费配置、缺汇率等）按执行异常上报，不按 0 成本 / 0 分处理。
+        var c7 = c7Scoring.score(new C7CostMetadataResolver.Inputs(cv.revision(), cfg, now, r.debitCurrency(), r.paymentCurrency(), r.amount(), r.chargeOption(),
+                "HSG 中间汇率（路由配置 v" + cv.revision() + "）"),
+                all.stream().map(c -> new C7CostScoreService.CandidateInput(c.providerCode, c.fxVenue, c.passed, c.fxSpreadBps, c.fxBasis)).toList());
+        Map<String, C7CostScoreService.Scored> c7ByCandidate = new HashMap<>();
+        for (C7CostScoreService.Scored scored : c7.candidates()) c7ByCandidate.put(scored.providerCode() + "/" + scored.fxVenue(), scored);
+        for (Candidate c : all) {
+            C7CostScoreService.Scored scored = c7ByCandidate.get(c.providerCode + "/" + c.fxVenue);
+            c.c7Status = scored.status();
+            c.c7Message = scored.message();
+            c.c7Cost = scored.cost();
+            c.c7Score = scored.score();
+            if (scored.cost() != null) {
+                c.rawCost = scored.cost().estimatedTotalCostHkd();
+                c.estimatedCostHkd = money(c.rawCost);
+            }
+            // 分数只能来自 CANDIDATE.c7CostScore 的解析结果；不是 SCORED（被剔除）就不写分
+            if (C7CostScoreService.SCORED.equals(scored.status())) c.scores.put("C7", scored.score());
+        }
         // 综合评分与排序：按交易类型 + 客户层级从全局权重配置匹配一套权重（P1 → P2 → P3），全部候选用同一个版本计算、按多级条件排序；
         // 没有合格候选时不匹配权重，保持下面的 REFER 原因码不变；没有生效的权重配置或评分数据异常时抛出异常（不默认 0 权重、不按 0 分）
         var outcome = ranking.rank(r.paymentId(), id, r.paymentType(), r.clientSegment(), valid, now.toLocalDateTime());
@@ -466,7 +506,7 @@ public class RoutingService {
             else reason = "NO_ROUTE";
         }
         ZonedDateTime next = "FX_WINDOW_CLOSED".equals(reason) ? all.stream().filter(c -> only(c).equals(List.of("C10"))).map(c -> c.nextFxWindow).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null) : null;
-        return new Result(id, r.paymentId(), ordered.isEmpty() ? "REFER" : "ROUTE", reason, ordered.isEmpty() ? null : ordered.get(0), ordered.stream().skip(1).limit(2).toList(), all, next, cv.revision(), true, true, messages, outcome.match(), usd);
+        return new Result(id, r.paymentId(), ordered.isEmpty() ? "REFER" : "ROUTE", reason, ordered.isEmpty() ? null : ordered.get(0), ordered.stream().skip(1).limit(2).toList(), all, next, cv.revision(), true, true, messages, outcome.match(), usd, c7);
     }
 
     public Object decision(String id) {

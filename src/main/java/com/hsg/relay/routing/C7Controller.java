@@ -29,6 +29,18 @@ public class C7Controller {
         return service.delete(in);
     }
 
+    /** C7 评分元数据：评分模式、字段定义（中文名 / 编码 / 作用域 / 类型 / 解析器 / 来源与依赖）、只读。 */
+    @GetMapping("/metadata")
+    public C7Service.Metadata metadata() {
+        return service.metadata();
+    }
+
+    /** 全链路只读试算：走真实路由执行链路（C1–C10 + C7 元数据计算链路），不保存决策记录。 */
+    @PostMapping("/simulate-chain")
+    public RoutingService.Result simulateChain(@RequestBody RoutingService.Request in) {
+        return service.simulateChain(in);
+    }
+
     @PostMapping("/simulate")
     public C7Service.Simulation simulate(@RequestBody C7Service.Input in) {
         return service.simulate(in);
