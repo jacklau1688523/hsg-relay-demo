@@ -8,15 +8,30 @@ const c2CondSplit = value => String(value||'').split(',').map(x=>x.trim()).filte
 function c2CondAvailableFields(){return c2CondFields.filter(f=>f.enabled&&c2CondSplit(f.allowedRules).includes('C2'));}
 function c2CondDefaultValue(f){return c2CondSplit(f?.valueOptions)[0]||(f?.dataType==='BOOLEAN'?'true':['DECIMAL','INTEGER'].includes(f?.dataType)?'0':f?.fieldCode==='flowCategory'?'STANDARD':'');}
 function c2CondDefaultLeaf(){const f=c2CondAvailableFields()[0];return {field:f?.fieldCode||'',operator:c2CondSplit(f?.allowedOperators)[0]||'EQ',value:c2CondDefaultValue(f)};}
+const c2CondFolded=new WeakSet();
+const c2CondRoots=()=>c2ConditionTree.children;
+const c2CondStored=()=>c2CondRoots().length===1?c2CondRoots()[0]:{type:'GROUP',logic:'AND',rootGroups:true,children:c2CondRoots()};
 function c2CondInitCondition(json){
- try{c2ConditionTree=json?JSON.parse(json):{logic:'AND',children:[c2CondDefaultLeaf()]};}
- catch(_){c2ConditionTree={logic:'AND',children:[c2CondDefaultLeaf()]};}
+ let saved;
+ try{saved=json?JSON.parse(json):null;}catch(_){saved=null;}
+ const roots=saved?.rootGroups&&Array.isArray(saved.children)?saved.children:[saved||{type:'GROUP',logic:'AND',children:[c2CondDefaultLeaf()]}];
+ c2ConditionTree={type:'GROUP',logic:'AND',rootGroups:true,children:roots.map(root=>root?.children?root:{type:'GROUP',logic:'AND',children:[root||c2CondDefaultLeaf()]})};
+ c2CondRoots().forEach(root=>c2CondFolded.add(root));
  c2CondRenderTree();
  c2$('c2ConditionError').textContent='';c2$('c2ConditionGood').textContent='';
 }
 function c2CondNode(path){let n=c2ConditionTree;for(const part of path.split('.').filter(Boolean))n=n.children[Number(part)];return n;}
+function c2CondRootAdd(){if(c2CondRoots().length>=10){alert('最多 10 个根条件组');return;}c2CondRoots().push({type:'GROUP',logic:'AND',children:[c2CondDefaultLeaf()]});c2CondRenderTree();}
+function c2CondRootCopy(index){if(c2CondRoots().length>=10){alert('最多 10 个根条件组');return;}const copy=JSON.parse(JSON.stringify(c2CondRoots()[index]));copy.alias=(copy.alias||`根条件组 ${index+1}`)+'（副本）';c2CondRoots().splice(index+1,0,copy);c2CondRenderTree();}
+function c2CondRootDelete(index){if(c2CondRoots().length===1){alert('至少保留一个根条件组');return;}if(!confirm(`确定删除根条件组 ${index+1} 及组内全部条件？`))return;c2CondRoots().splice(index,1);c2CondRenderTree();}
+function c2CondRootMove(index,direction){const target=index+direction;if(target<0||target>=c2CondRoots().length)return;[c2CondRoots()[index],c2CondRoots()[target]]=[c2CondRoots()[target],c2CondRoots()[index]];c2CondRenderTree();}
+function c2CondFold(path,button){const group=c2CondNode(path);c2CondFolded.has(group)?c2CondFolded.delete(group):c2CondFolded.add(group);const folded=c2CondFolded.has(group),box=button.closest('.c1-group');box.classList.toggle('is-folded',folded);box.querySelector(':scope > .c1-group-body').hidden=folded;box.querySelector(':scope > .c1-fold-summary').hidden=!folded;button.textContent=folded?'▸':'▾';button.setAttribute('aria-expanded',String(!folded));}
+function c2CondFoldAll(folded){c2$('c2ConditionTree').querySelectorAll('[data-c2-fold]').forEach(button=>{const current=button.getAttribute('aria-expanded')==='false';if(current!==folded)c2CondFold(button.dataset.c2Fold,button);});}
+function c2CondWrap(path,index){const group=c2CondNode(path);if(index<1||index>=group.children.length)return;if(path.split('.').length>=6){alert('最多 6 层条件组');return;}const pair=[group.children[index-1],group.children[index]];group.children.splice(index-1,2,{type:'GROUP',logic:group.logic,children:pair});c2CondRenderTree();}
+function c2CondChangeJoin(path,index,logic){const group=c2CondNode(path);if(logic===group.logic)return;if(path.split('.').length>=6){alert('最多 6 层条件组');return;}const pair=[group.children[index-1],group.children[index]];if(pair.some(x=>!x))return;group.children.splice(index-1,2,{type:'GROUP',logic,children:pair});c2CondRenderTree();}
+function c2CondUnwrap(path){const parts=path.split('.'),index=Number(parts.pop()),parent=c2CondNode(parts.join('.')),group=parent.children[index];if(parent.children.length-1+group.children.length>20){alert('单组最多 20 项');return;}if(group.logic!==parent.logic&&!confirm('拆开括号后组内关系将按外层条件组处理，判断结果可能变化。确定继续？'))return;parent.children.splice(index,1,...group.children);c2CondRenderTree();}
 function c2CondRemove(path){const parts=path.split('.'),index=Number(parts.pop()),parent=c2CondNode(parts.join('.'));if(parent.children.length===1){alert('条件组至少保留一项');return;}parent.children.splice(index,1);c2CondRenderTree();}
-function c2CondAdd(path,kind){const group=c2CondNode(path);if(group.children.length>=20){alert('每组最多20项');return;}if(kind==='group'&&path.split('.').filter(Boolean).length>=5){alert('最多6层条件组');return;}group.children.push(kind==='group'?{logic:'OR',children:[c2CondDefaultLeaf()]}:c2CondDefaultLeaf());c2CondRenderTree();}
+function c2CondAdd(path,kind){const group=c2CondNode(path);if(group.children.length>=20){alert('每组最多20项');return;}if(kind==='group'&&path.split('.').filter(Boolean).length>=6){alert('最多6层条件组');return;}group.children.push(kind==='group'?{type:'GROUP',logic:'OR',children:[c2CondDefaultLeaf()]}:c2CondDefaultLeaf());c2CondRenderTree();}
 // c2CondShown：上一次重绘时展示给操作员的提示（字段被停用 / 条件值失效），用于判断改值后是否需要重绘
 let c2CondNotices=[],c2CondShown=[];
 function c2CondHasOptions(node){const f=c2CondAvailableFields().find(x=>x.fieldCode===node.field);return node.operator!=='IN'&&(f?.dataType==='BOOLEAN'||c2CondSplit(f?.valueOptions).length>0);}
@@ -39,13 +54,16 @@ function c2CondRenderLeaf(node,path){
 }
 function c2CondRenderGroup(group,path,depth=0){
  const logic=group.logic==='OR'?'OR':'AND';group.logic=logic;
- const head=`<div class="c1-head"><strong>${depth?'子条件组':'根条件组'}（${group.children.length} 项）</strong><select aria-label="条件组关系" onchange="c2CondChange('${path}','logic',this.value)"><option value="AND" ${logic==='AND'?'selected':''}>全部满足 AND</option><option value="OR" ${logic==='OR'?'selected':''}>任一满足 OR</option></select>${depth?`<button type="button" class="btn secondary tiny" onclick="c2CondRemove('${path}')">删除子组</button>`:''}</div>`;
- const body=group.children.map((child,i)=>`${i?`<div class="c1-join">${logic}</div>`:''}${child.children?c2CondRenderGroup(child,path?path+'.'+i:String(i),depth+1):c2CondRenderLeaf(child,path?path+'.'+i:String(i))}`).join('');
- return `<div class="c1-group">${head}${body}<div class="actions"><button type="button" class="btn secondary tiny" onclick="c2CondAdd('${path}','leaf')">＋ 添加条件</button><button type="button" class="btn secondary tiny" onclick="c2CondAdd('${path}','group')">▧ 添加子条件组</button></div></div>`;
+ const folded=c2CondFolded.has(group);
+ const head=`<div class="c1-head"><button type="button" class="c1-fold" data-c2-fold="${path}" aria-expanded="${!folded}" aria-label="${folded?'展开':'收起'}条件组" onclick="c2CondFold('${path}',this)">${folded?'▸':'▾'}</button><strong>${depth?'子条件组':'根条件组'}（${group.children.length} 项）</strong><select aria-label="条件组关系" onchange="c2CondChange('${path}','logic',this.value)"><option value="AND" ${logic==='AND'?'selected':''}>全部满足 AND</option><option value="OR" ${logic==='OR'?'selected':''}>任一满足 OR</option></select>${depth?`<button type="button" class="btn secondary tiny" onclick="c2CondUnwrap('${path}')">拆开括号</button><button type="button" class="btn secondary tiny" onclick="c2CondRemove('${path}')">删除子组</button>`:''}</div>`;
+ const body=group.children.map((child,i)=>`${i?`<div class="c1-join"><select aria-label="第 ${i} 个条件连接符" onchange="c2CondChangeJoin('${path}',${i},this.value)"><option value="AND" ${logic==='AND'?'selected':''}>AND</option><option value="OR" ${logic==='OR'?'selected':''}>OR</option></select><button type="button" class="btn secondary tiny" onclick="c2CondWrap('${path}',${i})">（ ）括号分组</button></div>`:''}${child.children?c2CondRenderGroup(child,path?path+'.'+i:String(i),depth+1):c2CondRenderLeaf(child,path?path+'.'+i:String(i))}`).join('');
+ const names=group.children.slice(0,3).map(child=>child.children?'子条件组':c2CondFields.find(f=>f.fieldCode===child.field)?.fieldName||child.field||'字段');
+ return `<div class="c1-group${folded?' is-folded':''}">${head}<div class="c1-fold-summary" ${folded?'':'hidden'}>${logic} · ${c2Esc(names.join('、'))}${group.children.length>3?' 等':''}</div><div class="c1-group-body" ${folded?'hidden':''}>${depth?'<div class="c1-paren">（</div>':''}${body}${depth?'<div class="c1-paren">）</div>':''}<div class="actions"><button type="button" class="btn secondary tiny" onclick="c2CondAdd('${path}','leaf')">＋ 添加条件</button><button type="button" class="btn secondary tiny" onclick="c2CondAdd('${path}','group')">▧ 添加子条件组</button></div></div></div>`;
 }
 function c2CondRenderTree(){
  c2CondNotices=[];
- c2$('c2ConditionTree').innerHTML=c2CondRenderGroup(c2ConditionTree,'');
+ const roots=c2CondRoots();
+ c2$('c2ConditionTree').innerHTML=`<div class="c1-rootbar"><span class="muted">根条件组 ${roots.length} 个，全部满足 AND</span><button type="button" class="btn secondary tiny" onclick="c2CondRootAdd()">＋ 新增根条件组</button></div>`+roots.map((root,index)=>`<div class="c1-root"><div class="c1-root-head"><input class="c1-alias" aria-label="根条件组 ${index+1} 别名" maxlength="30" placeholder="根条件组 ${index+1}（输入别名）" value="${c2Esc(root.alias||'')}" oninput="c2CondChange('${index}','alias',this.value)"><span class="muted c1-root-index">${index+1} / ${roots.length}</span><span class="c1-root-tools"><button type="button" class="btn secondary tiny" onclick="c2CondRootCopy(${index})">⧉ 复制</button><button type="button" class="btn secondary tiny" onclick="c2CondRootDelete(${index})" ${roots.length===1?'disabled':''}>✕ 删除</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},-1)" ${index===0?'disabled':''}>↑ 上移</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},1)" ${index===roots.length-1?'disabled':''}>↓ 下移</button></span></div>${c2CondRenderGroup(root,String(index))}</div>`).join('');
  c2CondShown=[...new Set(c2CondNotices)];c2CondNotices=[];
  c2$('c2Compiled').textContent=(c2CondShown.length?c2CondShown.join('\n')+'\n':'')+'条件已修改，请重新校验';
 }
@@ -59,7 +77,7 @@ async function c2CondLoad() {
 }
 async function c2CondCompileCondition() {
  try {
-  const out=await c2Api('/condition/compile',{method:'POST',body:JSON.stringify({tree:c2ConditionTree})});
+  const out=await c2Api('/condition/compile',{method:'POST',body:JSON.stringify({tree:c2CondStored()})});
   c2$('c2Compiled').textContent=out.expression;
   c2$('c2ConditionError').textContent='';
  } catch(error) {
@@ -70,7 +88,9 @@ async function c2CondCompileCondition() {
 async function c2CondSave() {
  c2$('c2ConditionError').textContent='';
  try {
-  const saved=await c2Api('/condition',{method:'PUT',body:JSON.stringify({tree:c2ConditionTree,versionNo:c2CondVersion})});
+  const sent=c2CondStored();
+  const saved=await c2Api('/condition',{method:'PUT',body:JSON.stringify({tree:sent,versionNo:c2CondVersion})});
+  if(c2CondRoots().length>1&&(!saved.conditionJson||JSON.parse(saved.conditionJson).rootGroups!==true))throw Error('服务端未保留多个根条件组，请重启服务后刷新页面再保存');
   c2CondVersion=saved.versionNo;
   c2$('c2ConditionGood').textContent='C2 附加条件已保存 · 版本 '+saved.versionNo;
  } catch(error) { c2$('c2ConditionError').textContent=error.message; }

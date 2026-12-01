@@ -4,7 +4,7 @@
 const state = {view: null, tags: [], tab: 'base', request: 0};
 const params = new URLSearchParams(location.search);
 const code = params.get('code');
-const TABS = ['base', 'appetites', 'usage', 'balances', 'limits', 'fees', 'preferences', 'agreements', 'schedules', 'exclusions', 'approvals', 'restrictions', 'audit'];
+const TABS = ['base', 'appetites', 'usage', 'balances', 'limits', 'fees', 'preferences', 'agreements', 'schedules', 'exclusions', 'approvals', 'audit'];
 
 function pretty(text) {
     try {
@@ -1099,6 +1099,7 @@ $('usageView').addEventListener('click', async e => {
 });
 const initial = params.get('tab');
 if (initial === 'reaches') location.replace(`/c3.html?provider=${encodeURIComponent(code)}`);
+if (initial === 'restrictions') location.replace('/c2.html');
 state.tab = TABS.includes(initial) ? initial : 'base';
 reloadIfChangedSinceLoad();
 // 浏览器「后退」回到本页（如到 C1 业务准入页维护后返回）时，页面来自往返缓存、脚本不会重新执行，看到的还是离开时的数据：

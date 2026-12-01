@@ -192,7 +192,7 @@
         .c2-check .c2-leaf {
             margin: 5px 0 0 27px
         }
-    .c1-group{border:1px solid #cad9ec;border-radius:9px;padding:14px;margin:12px 0;background:#f8fbff}.c1-group .c1-group{margin-left:16px;background:#fff}.c1-head,.c1-line{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}.c1-head strong{flex:1}.c1-head select{width:190px}.c1-line select:first-child{flex:2;min-width:150px}.c1-line select:nth-child(2){flex:1;min-width:100px}.c1-line input,.c1-line select:nth-child(3){flex:1.5;min-width:120px}.c1-join{font-size:12px;font-weight:700;color:#2763ad;margin-left:16px}
+    .c1-group{border:1px solid #cad9ec;border-radius:9px;padding:14px;margin:12px 0;background:#f8fbff}.c1-group .c1-group{margin-left:16px;background:#fff}.c1-head,.c1-line{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}.c1-head strong{flex:1}.c1-head select{width:190px}.c1-line select:first-child{flex:2;min-width:150px}.c1-line select:nth-child(2){flex:1;min-width:100px}.c1-line input,.c1-line select:nth-child(3){flex:1.5;min-width:120px}.c1-join{display:flex;gap:8px;align-items:center;margin:8px 0 8px 16px}.c1-join select{width:94px;min-width:94px;color:#2361a6;font-weight:700}.c1-fold{width:30px;min-width:30px;height:30px;padding:0;border:1px solid #cad9ec;border-radius:6px;background:#fff;color:#2361a6}.c1-fold-summary{margin:5px 0 2px 38px;color:#61748f;font-size:12px}.c1-rootbar,.c1-root-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.c1-root{margin:14px 0;padding:12px 14px;border:1px dashed #9fb9dc;border-radius:11px;background:#fff}.c1-root>.c1-group{margin:8px 0 0}.c1-alias{flex:1;min-width:200px;font-weight:700;color:#2361a6;background:#f8fbff;border-color:transparent}.c1-root-tools{display:flex;gap:6px;flex-wrap:wrap}.c1-paren{font-size:20px;font-weight:700;color:#2361a6}
 </style>
 </head>
 <body>
@@ -241,6 +241,7 @@
             </div>
             <div class="panel" id="c2ConditionPanel">
                 <div class="rowbetween"><div><h2 style="margin:0">附加条件：按字段库构建</h2><div class="muted">使用元数据中心已启用的 C2 字段，支持嵌套 AND / OR。此条件对所有合作方生效；原有八组限制仍独立执行。</div></div><button type="button" class="btn secondary" onclick="c2CondLoad()">↻ 刷新条件 / 字段库</button></div>
+                <div class="actions" style="justify-content:flex-end;margin:12px 0"><button type="button" class="btn secondary tiny" onclick="c2CondFoldAll(true)">全部收起</button><button type="button" class="btn secondary tiny" onclick="c2CondFoldAll(false)">全部展开</button></div>
                 <div id="c2ConditionTree"></div>
                 <button type="button" class="btn secondary tiny" onclick="c2CondCompileCondition()">校验并生成表达式</button>
                 <div id="c2Compiled" class="code" style="margin-top:10px">点击校验查看表达式</div>
