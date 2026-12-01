@@ -152,6 +152,13 @@ public final class RuleExecutionContext {
             new Path("context.monthKey", Group.CONTEXT, "STRING", "决策月份 YYYY-MM"),
             new Path("context.ruleCode", Group.CONTEXT, "STRING", "规则编码"));
 
+    /** C9 商业协议履约评分上下文：候选合作方与决策时间（评分条件用的履约元数据由 C9ScoreService 写入求值变量）。 */
+    public static final List<Path> C9_PATHS = List.of(
+            new Path("candidate.providerCode", Group.CANDIDATE, "STRING", "候选合作方编码"),
+            new Path("context.decisionTime", Group.CONTEXT, "DATE", "决策时间"),
+            new Path("context.monthKey", Group.CONTEXT, "STRING", "决策月份 YYYY-MM"),
+            new Path("context.ruleCode", Group.CONTEXT, "STRING", "规则编码"));
+
     private static List<Path> concat(List<Path> head, List<Path> tail) {
         List<Path> all = new ArrayList<>(head);
         all.addAll(tail);
@@ -181,7 +188,7 @@ public final class RuleExecutionContext {
     }
 
     /** 可在条件里使用函数节点的规则（有各自的受控路径和执行上下文）。 */
-    public static final Set<String> FUNCTION_RULES = Set.of("C1", "C2", "C3", "C4", "C5", "C7", "C8");
+    public static final Set<String> FUNCTION_RULES = Set.of("C1", "C2", "C3", "C4", "C5", "C7", "C8", "C9");
     public static final List<Path> C4_PATHS = List.of(
             new Path("candidate.providerCode", Group.CANDIDATE, "STRING", "候选合作方"),
             new Path("candidate.nostroAccountId", Group.CANDIDATE, "STRING", "实际 Nostro 账户"),
@@ -202,6 +209,7 @@ public final class RuleExecutionContext {
             case "C5" -> C5_PATHS;
             case "C7" -> C7_PATHS;
             case "C8" -> C8_PATHS;
+            case "C9" -> C9_PATHS;
             default -> List.of();
         };
     }

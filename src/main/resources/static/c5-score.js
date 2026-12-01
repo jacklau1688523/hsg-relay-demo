@@ -462,8 +462,11 @@ function c5HistoryTabShown() {
 async function c5ScoreInit(view, providers, currencies) {
     $('scoreSimProvider').innerHTML = providers.map(p => `<option value="${esc(p.code)}">${esc(p.code)} · ${esc(p.name)}</option>`).join('');
     $('scoreSimProvider').value = ($('simProvider') && $('simProvider').value) || 'PROV-T1';
-    $('scoreSimCurrency').innerHTML = currencies.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-    $('scoreSimCurrency').value = ($('simCurrency') && $('simCurrency').value) || 'USD';
+    // 币种下拉框只有需要交易要素的规则（C5 / C8）才有；C9 等只按合作方评分的页面没有这个字段
+    if ($('scoreSimCurrency')) {
+        $('scoreSimCurrency').innerHTML = currencies.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+        $('scoreSimCurrency').value = ($('simCurrency') && $('simCurrency').value) || 'USD';
+    }
     score.providers = (providers || []).slice();
     try {score.fields = await api('/field-metadata');} catch (error) {$('scoreGroups').innerHTML = `<div class="err">字段元数据读取失败：${esc(error.message)}</div>`;}
     // 函数目录：函数库里没有可用于本规则的函数时为空，条件编辑器只能加字段条件（函数节点入口会给提示）

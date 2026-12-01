@@ -1,130 +1,133 @@
 'use strict';
-const $ = id => document.getElementById(id), esc = v => String(v ?? '—').replace(/[&<>"']/g, c => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
-}[c]));
-const state = {revision: 0, rows: [], providers: []};
-
+// C9 商业协议履约评分页：页签切换、评分卡、试算输入取值、试算结果展示（全部履约元数据 + 来源 + 统计截止 + 命中评分组）、只读的商业协议与真实 MTD。
+// 评分组（草稿）编辑、校验、保存、发布、历史回放、审计都在共用的 c5-score.js 里（按 window.SCORE_PAGE 参数化：规则编码 C9、接口 /c9/score-rule、FIRST_MATCH）。
+const $ = id => document.getElementById(id), esc = value => String(value ?? '—').replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+const state = {tab: 'score', agreements: null};
 async function api(path, options = {}) {
-    const r = await fetch('/api' + path, {...options, headers: {'Content-Type': 'application/json'}});
-    const data = await r.json();
-    if (!r.ok) throw Error(data.error || data.message || `HTTP ${r.status}`);
-    return data;
+    const response = await fetch('/api' + path, {...options, headers: {'Content-Type': 'application/json'}});
+    const body = await response.json();
+    if (!response.ok) throw Error(body.error || body.message || response.statusText);
+    return body;
 }
-
-const options = (values, selected) => values.map(v => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(v)}</option>`).join('');
-const fmt = (v, d = 2) => v == null || v === '' ? '—' : Number(v).toLocaleString('en-US', {maximumFractionDigits: d});
-const OUTCOME = {NO_TARGET: '无月度目标', TARGET_MET: '已达标', ON_PACE: '进度正常', BEHIND_PACE: '进度落后'};
-const METRIC = {AMOUNT: '月累计金额 USD', COUNT: '月累计笔数'};
-const badge = s => `<span class="score-badge score-${s}">${s} 分</span>`;
-
-function dayInfo() {
-    const c = state.rows[0]?.calculation;
-    if (c && c.daysInMonth) return c;
-    const now = new Date();
-    return {dayOfMonth: now.getDate(), daysInMonth: new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()};
+const C9_TABS = {score: 'tabScore', agreements: 'tabAgreements', history: 'tabHistory', audits: 'tabAudits'};
+function c9ShowTab(name) {
+    if (!C9_TABS[name]) return;
+    state.tab = name;
+    document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('sel', b.dataset.tab === name));
+    Object.keys(C9_TABS).forEach(tab => $(C9_TABS[tab]).classList.toggle('hidden', tab !== name));
+    if (name === 'history') c9HistoryTabShown();
+    if (name === 'agreements') c9AgreementsTabShown();
 }
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => c9ShowTab(b.dataset.tab));
 
-function paceCell(item, timePercent) {
-    if (!item || item.outcome === 'NO_TARGET') return '<span class="pace-note">未设月度目标</span>';
-    const pct = Math.min(120, Number(item.targetPercent ?? 0));
-    return `<div class="pacebar"><div class="fill" style="width:${Math.min(100, pct)}%"></div><div class="mark" style="left:${Math.min(100, Number(timePercent))}%"></div></div><span class="pace-note">MTD ${esc(fmt(item.targetPercent, 1))}% ｜ 基准 ${esc(fmt(timePercent, 1))}%</span>`;
-}
-
-function render() {
-    const p = $('filterProvider').value, o = $('filterOutcome').value;
-    const rows = state.rows.filter(r => (!p || r.provider === p) && (!o || r.calculation.outcome === o));
-    $('rowCount').textContent = `合作方履约进度（共 ${rows.length} 家）`;
-    $('rows').innerHTML = rows.map(r => `<tr><td>${esc(r.provider)}<br><span class="muted">${esc(r.name)} · ${r.status === 'LIVE' ? '上线' : '未上线'}</span></td><td class="agreements">${r.agreements.length ? r.agreements.map(a => `${esc(a.metric)} · 目标 ${esc(fmt(a.monthlyTarget))}`).join('<br>') : '<span class="muted">无协议</span>'}</td><td>${esc(fmt(r.monthUsd))} USD<br><span class="muted">${esc(fmt(r.monthCount, 0))} 笔</span></td><td>第 ${r.calculation.dayOfMonth} / ${r.calculation.daysInMonth} 天<br><span class="muted">${esc(fmt(r.calculation.timePercent, 1))}%</span></td><td>${r.calculation.items.length ? r.calculation.items.map(i => paceCell(i, r.calculation.timePercent)).join('<hr style="border:0;border-top:1px dashed #e3eaf3;margin:6px 0">') : '<span class="pace-note">—</span>'}</td><td>${r.calculation.items.map(i => `${badge(i.score)}<span class="outcome">${esc(OUTCOME[i.outcome] || i.outcome)}</span>`).join('') || '<span class="pace-note">—</span>'}<b style="display:block;margin-top:4px">综合 ${badge(r.calculation.score)}</b></td><td><a href="/provider-detail.html?code=${encodeURIComponent(r.provider)}&tab=agreements">合作方详情 ↗</a></td></tr>`).join('') || '<tr><td colspan="7">暂无符合条件的合作方。</td></tr>';
-}
-
-function apply(data) {
-    state.rows = data.rows;
-    state.revision = data.revision;
-    $('revision').textContent = `配置版本 ${state.revision}`;
-    render();
-}
-
-$('filterProvider').onchange = render;
-$('filterOutcome').onchange = render;
-$('query').onclick = render;
-$('refresh').onclick = async () => {
-    try { apply(await api('/c9/agreements')); $('pageError').textContent = ''; }
-    catch (e) { $('pageError').textContent = e.message; }
-};
-
-function step(n, title, value, detail) {
-    return `<div class="step"><span class="num">${n}</span><div><b>${esc(title)}</b><div style="margin-top:6px">${value}</div><small>${esc(detail)}</small></div></div>`;
-}
-
-const OUTCOME_DETAIL = {
-    NO_TARGET: '合作方无月度目标（或目标为0）→ 得0分。',
-    TARGET_MET: 'MTD 已 ≥ 月度目标 → 得0分，协议已履行。',
-    BEHIND_PACE: 'MTD ＜ 目标 ×（当月日期 ÷ 当月总天数）→ 进度落后，得100分。',
-    ON_PACE: 'MTD ≥ 进度基准且未达标 → 进度正常，得50分。'
-};
-$('simForm').onsubmit = async e => {
-    e.preventDefault();
-    $('simulate').disabled = true;
-    try {
-        const req = {
-            providerCode: $('simProvider').value, metric: $('simMetric').value || null,
-            monthlyTarget: $('simTarget').value === '' ? null : Number($('simTarget').value),
-            monthUsd: $('simUsd').value === '' ? null : Number($('simUsd').value),
-            monthCount: $('simCount').value === '' ? null : Number($('simCount').value),
-            at: $('at').value ? $('at').value + '+08:00' : null
-        };
-        const r = await api('/c9/simulate', {method: 'POST', body: JSON.stringify(req)});
-        const c = r.calculation;
-        const itemBlocks = c.items.length ? (() => {
-            let n = 2;
-            return c.items.map(i => {
-                const targetLine = `${esc(METRIC[i.metric] || i.metric)} · 月度目标 ${esc(fmt(i.monthlyTarget))}`;
-                const paceLine = i.outcome === 'NO_TARGET' ? '未设置进度基准' : `基准＝${esc(fmt(i.monthlyTarget))} × (${c.dayOfMonth} ÷ ${c.daysInMonth}) ＝ ${esc(fmt(i.expectedPace))}`;
-                const mtdLine = `${esc(METRIC[i.metric] || i.metric)} · MTD ${esc(fmt(i.mtd))}${i.metric === 'COUNT' ? ' 笔' : ' USD'}`;
-                return `${step(n++, '读取商业协议', targetLine, '来源：商业协议配置（BRD 9.3）。')}${step(n++, '读取 MTD 月累计', mtdLine, '来源：MTD 月累计金额 / 交易笔数统计。')}${step(n++, '计算当月进度基准', paceLine, `当月第 ${c.dayOfMonth} 天 / 共 ${c.daysInMonth} 天，时间进度 ${esc(fmt(c.timePercent, 1))}%。`)}${step(n++, '对比判定', `${badge(i.score)} <span class="outcome">${esc(OUTCOME[i.outcome] || i.outcome)}</span>`, OUTCOME_DETAIL[i.outcome])}`;
-            }).join('');
-        })() : step(2, '读取商业协议', '该合作方暂无协议', '无月度目标 → 直接得0分。');
-        $('simResult').className = '';
-        $('simResult').innerHTML = `<div class="score-result ${c.outcome === 'BEHIND_PACE' ? 'behind' : ''}"><span>C9 履约评分${c.items.length > 1 ? '（多协议取最高分）' : ''}</span><b>${c.score} 分</b><small>${esc(OUTCOME[c.outcome] || c.outcome)} · 仅参与打分，不剔除候选</small></div><div class="notice">${esc(r.providerCode)} · 配置版本 ${r.revision} · MTD ${esc(fmt(r.monthUsd))} USD / ${esc(fmt(r.monthCount, 0))} 笔</div>${step(1, '评估时间与当月进度', (c.evaluatedAt + '').replace('T', ' ').replace(/\[.*/, ''), `香港自然月第 ${c.dayOfMonth} / ${c.daysInMonth} 天，时间进度 ${esc(fmt(c.timePercent, 1))}%。`)}${itemBlocks}<div class="notice">${esc(r.note)}</div>`;
-    } catch (err) {
-        $('simResult').className = 'err';
-        $('simResult').textContent = err.message;
-    } finally {
-        $('simulate').disabled = false;
+// ---------- 评分卡 ----------
+function c9RenderScoreCards(published) {
+    const box = $('scoreCards');
+    if (!published || !published.rule) {
+        box.innerHTML = '<div class="scorecard draft"><span>履约评分规则</span><b style="font-size:17px">尚未发布</b><span>没有生效的 C9 评分版本：路由执行时按改造前的旧口径计分。请在「履约评分规则」页签发布。</span></div>';
+        return;
     }
-};
-document.querySelectorAll('[data-sample]').forEach(b => b.onclick = () => {
-    const {dayOfMonth: d, daysInMonth: n} = dayInfo(), target = 5000000, frac = d / n;
-    $('simProvider').value = state.providers[0]?.code || 'PROV-T1';
-    $('simMetric').value = 'AMOUNT';
-    $('simCount').value = '';
-    $('at').value = '';
-    if (b.dataset.sample === 'none') {
-        $('simTarget').value = 0;
-        $('simUsd').value = 0;
-    } else if (b.dataset.sample === 'met') {
-        $('simTarget').value = target;
-        $('simUsd').value = target;
-    } else if (b.dataset.sample === 'normal') {
-        $('simTarget').value = target;
-        $('simUsd').value = Math.round(target * Math.min(frac + 0.1, 0.99));
-    } else {
-        $('simTarget').value = target;
-        $('simUsd').value = Math.round(target * frac * 0.5);
-    }
+    const groups = (published.rule.groups || []).filter(g => g.enabled !== false);
+    box.innerHTML = `<div class="scorecard wide" style="padding:10px 17px"><span>当前生效：已发布 v${published.version} · ${esc(published.rule.matchMode)} · 按顺序首个命中 · 没有命中 = 配置异常（不默认给分） · 不过滤候选</span></div>`
+        + groups.map(g => `<div class="scorecard"><span>${esc(g.name)}</span><b>${g.result.score} 分</b><span>${esc(g.groupCode)} · ${g.providerScope === 'SELECTED' ? '合作方 ' + esc((g.providerCodes || []).join('、')) : '全部合作方'}${g.condition ? '' : ' · <span class="badge warn">无条件</span>'}</span></div>`).join('');
+}
+
+// ---------- 试算表单 ----------
+const METRIC_TEXT = {AMOUNT: 'AMOUNT_USD · 月累计金额 USD', COUNT: 'TRANSACTION_COUNT · 月累计笔数'};
+const num = v => v === '' || v == null ? null : Number(v);
+// 试算输入：合作方 + 决策时间必填；目标类型 / 月度目标 / MTD 实际值为可选覆盖（只用于试算，不写入任何数据）
+const c9SimRequest = () => ({
+    providerCode: $('scoreSimProvider').value,
+    at: $('scoreSimAt').value ? $('scoreSimAt').value + '+08:00' : null,
+    targetMetric: $('scoreSimMetric').value || null,
+    monthlyTarget: num($('scoreSimTarget').value),
+    mtdActual: num($('scoreSimMtd').value)
 });
+function c9HistoryTabShown() {
+    const value = id => $(id).value.trim() || null;
+    $('scoreReplayInput').textContent = `回放使用的试算输入（取自「履约评分规则」页签右侧的表单，在这里改不了）：合作方 ${value('scoreSimProvider')} · 决策时间 ${value('scoreSimAt') || '当前时间'}（HKT） · 目标类型 ${METRIC_TEXT[value('scoreSimMetric')] || '按协议配置'} · 月度目标 ${value('scoreSimTarget') || '协议目标'} · MTD 实际值 ${value('scoreSimMtd') || '真实 MTD'}`;
+}
+
+// ---------- 试算结果 ----------
+const C9_STATUS = {SCORED: '已评分', NOT_PUBLISHED: '评分规则未发布', RULE_DISABLED: '评分规则已停用', NOT_MATCHED: '配置异常：没有评分组命中', ERROR: '评分出错'};
+const kv = (label, value, note) => `<dt>${label}</dt><dd>${value === null || value === undefined || value === '' ? '—' : esc(value)}${note ? ` <span class="muted">${esc(note)}</span>` : ''}</dd>`;
+const dec = v => v == null ? '—' : String(v);
+const bool = v => v === true ? 'true' : v === false ? 'false' : '—（不适用）';
+const when = v => v ? String(v).replace('T', ' ').replace(/\+.*$/, '') + ' HKT' : '—';
+// 全部取自接口返回：履约元数据（含来源）、统计截止时间、每个评分组的条件结果、命中评分组与得分
+function c9RenderSimulation(r, input) {
+    const s = r.score || {}, p = r.progress || {}, scored = s.status === 'SCORED' && s.score != null, d = s.details || {};
+    const in_ = r.input || input || {};
+    const meta = `<div class="kvsec"><div class="kvtitle">履约元数据（本次解析）</div><dl class="kv">
+        ${kv('合作方', p.providerCode, `candidate.providerCode`)}
+        ${kv('决策时间', when(p.decisionTime), `context.decisionTime · 香港 ${p.monthKey || ''}`)}
+        ${kv('当月日期 / 总天数', p.daysInMonth ? `${p.dayOfMonth} / ${p.daysInMonth}` : '—', '按决策时间与 Asia/Hong_Kong 判断 28 / 29 / 30 / 31 天')}
+        ${kv('c9HasMonthlyTarget', bool(p.hasMonthlyTarget), p.hasMonthlyTarget ? '' : '没有有效月度目标 → 以下字段不适用')}
+        ${kv('c9TargetMetric', METRIC_TEXT[p.targetMetric] || p.targetMetric, p.hasMonthlyTarget ? '评分指标' : '')}
+        ${kv('c9MonthlyTarget', dec(p.monthlyTarget), p.hasMonthlyTarget ? (p.targetSource || '') : '')}
+        ${kv('c9MtdActual', dec(p.mtdActual), p.hasMonthlyTarget ? (p.mtdSource || '') : '')}
+        ${kv('c9ExpectedProgress', dec(p.expectedProgress), p.hasMonthlyTarget ? '目标 × 当月日期 ÷ 当月天数（不舍入）' : '')}
+        ${kv('c9TargetReached', bool(p.targetReached), 'MTD ≥ 目标')}
+        ${kv('c9ProgressBehind', bool(p.progressBehind), 'MTD < 应完成进度')}
+        ${kv('统计截止时间', when(p.statsCutoff), '只计入决策时间 ≤ 本次决策时间的路由决策')}
+        ${kv('进度状态', p.hasMonthlyTarget ? (p.targetReached ? '目标已完成' : p.progressBehind ? '落后' : '正常') : '无有效目标')}
+    </dl></div>`;
+    if (s.status === 'ERROR' || s.status === 'NOT_PUBLISHED' || s.status === 'RULE_DISABLED' || s.status === 'NOT_MATCHED')
+        return meta + `<div class="notice warn"><b>未评分 · ${esc(C9_STATUS[s.status] || s.status || '—')}</b><br>${esc(s.message || '')}<br><span class="muted">这是数据 / 配置问题，不按 0 / 50 / 100 中的任何一个处理；请修正后重新试算。</span></div>`;
+    const groups = s.groups || [], skipped = groups.filter(g => g.applicable === false);
+    const scopeText = g => g.providerScope === 'SELECTED' ? ((g.providerCodes || []).join('、') || '（未选择）') : '全部合作方';
+    const condLabel = g => g.applicable === false ? '—' : g.matched === true ? 'true' : g.matched === false ? 'false' : '—';
+    const verdict = g => g.matched === true ? `<span class="good">命中 ${g.score ?? '—'} 分</span>` : g.applicable === false ? '<span class="badge pending">NOT_APPLICABLE</span>' : '<span class="miss">未命中</span>';
+    const head = `<div class="score-result compact"><span>C9 履约评分 · ${esc(r.source || '')}</span><b>${scored ? s.score + ' 分' : '未评分'}</b><small>命中评分组 ${esc(s.matchedGroupCode || '—')} · 规则版本 ${s.ruleVersion == null ? '草稿（无版本号）' : 'v' + s.ruleVersion} · 仅参与打分 · 不剔除候选</small></div>`;
+    const rows = groups.map(g => `<div class="gout${g.matched === true ? ' hit' : g.applicable === false ? ' skipped' : ''}"><span class="gprio">${g.priority}</span><div><b>${esc(g.name)}</b> <span class="muted">${esc(g.groupCode)}</span> · 分数 ${g.score ?? '—'} · ${verdict(g)}<br><span class="muted">适用合作方：</span>${esc(scopeText(g))}<br><span class="muted">条件：</span>${g.expression ? `${esc(g.expression)} → ` : ''}<b>${condLabel(g)}</b>${g.note ? `<br><span class="muted">${esc(g.note)}</span>` : ''}</div></div>`).join('');
+    const trial = `<div class="kvsec"><div class="kvtitle">试算输入</div><dl class="kv">${kv('合作方', in_.providerCode)}${kv('决策时间', in_.at ? String(in_.at).replace('T', ' ') : '当前时间（HKT）')}${kv('目标类型（覆盖）', METRIC_TEXT[in_.targetMetric] || '—（用真实数据）')}${kv('月度目标（覆盖）', in_.monthlyTarget ?? '—（用真实数据）')}${kv('MTD 实际值（覆盖）', in_.mtdActual ?? '—（用真实数据）')}${kv('数据来源', r.overridden ? '部分为试算覆盖值（未写入商业协议或 MTD）' : '全部为真实数据')}</dl></div>`;
+    return head + (groups.length ? `<div class="kvtitle">评分组逐组判断（${r.draft ? '当前页面草稿' : '规则 v' + s.ruleVersion}）</div>` + rows : '<div class="notice warn">这份规则里没有已启用的评分组。</div>') + meta + trial + `<div class="notice">${esc(r.note || '')}</div>`;
+}
+
+function showSimulation(containerId, html, isError) {const box = $(containerId); box.className = isError ? 'err' : ''; box.innerHTML = html;}
+// 试算：结果区只认最后一次请求；请求期间按钮禁用并显示加载状态
+const simulationSeq = {};
+async function runSimulation(containerId, button, path, body, requested, options) {
+    const control = $(button), seq = simulationSeq[containerId] = (simulationSeq[containerId] || 0) + 1; let result, ok = false;
+    control.disabled = true;
+    showSimulation(containerId, '<div class="notice">计算中，请稍候…</div>', false);
+    try {
+        result = await api(path, {method: 'POST', body: JSON.stringify(body)});
+        if (seq !== simulationSeq[containerId]) return;
+        ok = true;
+        showSimulation(containerId, (options && options.render)(result, requested, options && options.compact, options && options.input), false);
+    } catch (error) {
+        if (seq !== simulationSeq[containerId]) return;
+        showSimulation(containerId, esc(error.message), true);
+    } finally { if (seq === simulationSeq[containerId]) control.disabled = false; }
+    if (ok && options && options.after) options.after(result);
+}
+
+// ---------- 商业协议与真实 MTD（只读） ----------
+const C9_ROW_STATUS = {SCORED: '已评分', NOT_PUBLISHED: '未发布（旧口径）', NOT_MATCHED: '配置异常：无评分组命中', ERROR: '出错', RULE_DISABLED: '已停用'};
+const SELECTION = {EXPLICIT: '显式选择', SINGLE: '单一指标', AMBIGUOUS: '两种目标未选择（报错）', NONE: '无协议'};
+async function c9AgreementsTabShown() {
+    try {
+        const listing = await api('/c9/agreements');
+        state.agreements = listing;
+        $('agreementsMeta').textContent = `配置版本 ${listing.revision} · ${listing.rows.length} 个合作方`;
+        $('agreementsRows').innerHTML = listing.rows.map(r => `<tr><td><strong>${esc(r.provider)}</strong><br><span class="muted">${esc(r.name)}</span></td><td>${esc(METRIC_TEXT[r.targetMetric] || '—')} <span class="muted">${esc(SELECTION[r.metricSelection] || '')}</span></td><td>${r.agreements.map(a => `${a.metric === 'AMOUNT' ? '金额 ' : '笔数 '}${dec(a.monthlyTarget)}${a.metric === r.targetMetric ? ' <span class="badge">C9</span>' : ''}`).join('<br>') || '—'}</td><td>${dec(r.monthUsd)}</td><td>${dec(r.monthCount)}</td><td>${esc(r.mtdSource || '—')}<br><span class="muted">截止 ${when(r.mtdCutoff)}</span></td><td>${esc(C9_ROW_STATUS[r.c9Status] || r.c9Status || '—')}${r.c9Status === 'ERROR' ? `<br><span class="muted">${esc(r.c9Message || '')}</span>` : ''}</td><td>${r.c9Score == null ? '—' : r.c9Score + ' 分'}</td><td>${esc(r.c9ScoreGroup || '—')} ${r.c9RuleVersion == null ? '' : 'v' + r.c9RuleVersion}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">暂无合作方</td></tr>';
+        $('agreementsError').textContent = '';
+    } catch (error) {$('agreementsError').textContent = error.message;}
+}
+
+// ---------- 初始化 ----------
 (async () => {
     try {
-        const [providers, data] = await Promise.all([api('/providers'), api('/c9/agreements')]);
-        state.providers = providers;
-        $('filterProvider').innerHTML = '<option value="">全部合作方</option>' + options(providers.map(p => p.code));
-        $('simProvider').innerHTML = providers.map(p => `<option value="${esc(p.code)}">${esc(p.code)} · ${esc(p.name)}</option>`).join('');
-        apply(data);
-    } catch (e) {
-        $('pageError').textContent = e.message;
-    }
+        const [providers, scoreView] = await Promise.all([api('/providers'), api('/c9/score-rule')]);
+        const wanted = new URLSearchParams(location.search).get('provider');
+        $('scoreSimProvider').innerHTML = providers.map(p => `<option value="${esc(p.code)}">${esc(p.code)} · ${esc(p.name)}</option>`).join('');
+        $('scoreSimProvider').value = wanted || 'PROV-T1';
+        // 决策时间默认取当前香港时间（分钟精度），让试算明确是基于哪个时间点的
+        const now = new Date(Date.now() + (8 * 60 + new Date().getTimezoneOffset()) * 60000);
+        $('scoreSimAt').value = now.toISOString().slice(0, 16);
+        $('revision').textContent = `评分组草稿与已发布版本`;
+        c5ScoreInit(scoreView, providers, []);
+        c9AgreementsTabShown();
+    } catch (error) {$('pageError').textContent = error.message;}
 })();

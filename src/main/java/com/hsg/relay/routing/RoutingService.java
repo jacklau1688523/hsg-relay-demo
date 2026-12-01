@@ -36,13 +36,19 @@ public class RoutingService {
     private final C4DecisionService c4Decision;
     private final NostroPositionService nostroPositions;
     private final C8ScoreService c8Scoring;
+    private final C9ScoreService c9Scoring;
+    private final CommercialMtdService c9Mtd;
+    private final com.hsg.relay.service.ScoreRuleService scoreRules;
 
     public RoutingService(RoutingDocumentRepository d, ObjectMapper j, ProviderRepository p, ClientProfileRepository cl, RuleAuditRepository a, C1Service c1, C2Service c2, C3ConditionService c3Conditions,
                           C5ScoreService c5Scoring, RouteRankingService ranking,
                           com.hsg.relay.service.CheckSwitchService checkSwitches,
-                          C4DecisionService c4Decision, NostroPositionService nostroPositions, C8ScoreService c8Scoring) {
+                          C4DecisionService c4Decision, NostroPositionService nostroPositions, C8ScoreService c8Scoring, C9ScoreService c9Scoring, CommercialMtdService c9Mtd, com.hsg.relay.service.ScoreRuleService scoreRules) {
         docs = d;
         this.c8Scoring = c8Scoring;
+        this.c9Scoring = c9Scoring;
+        this.c9Mtd = c9Mtd;
+        this.scoreRules = scoreRules;
         json = j;
         providers = p;
         clients = cl;
@@ -104,6 +110,12 @@ public class RoutingService {
         public Integer c8Score;
         public Integer c8RuleVersion;
         public String c8Message;
+        // C9 评分结果（已发布的 C9 履约评分规则）。c9Score 只在 c9Status = SCORED 时有值；NOT_PUBLISHED 时回退旧口径（此时 c9Message 说明）
+        public String c9Status;
+        public Integer c9Score;
+        public String c9ScoreGroup;
+        public Integer c9RuleVersion;
+        public String c9Message;
         @com.fasterxml.jackson.annotation.JsonIgnore
         public BigDecimal rawCost, rawScore;
     }
@@ -112,7 +124,7 @@ public class RoutingService {
                          List<Candidate> alternatives,
                          List<Candidate> candidates, ZonedDateTime nextFxWindow, long configRevision,
                          boolean simulation, boolean opsCheckRequired, List<String> messages,
-                         RouteRankingService.MatchInfo ranking) {
+                         RouteRankingService.MatchInfo ranking, BigDecimal amountUsd) {
     }
 
     private String encode(Object o) {
@@ -215,6 +227,13 @@ public class RoutingService {
                     throw new IllegalArgumentException("履约指标应为 AMOUNT 或 COUNT");
                 nonnegative(a.monthlyTarget());
             }
+            if (c.c9TargetMetrics() == null) throw new IllegalArgumentException("C9 评分指标选择不可缺失");
+            for (var e : c.c9TargetMetrics().entrySet()) {
+                provider(e.getKey());
+                if (!Set.of("AMOUNT", "COUNT").contains(e.getValue())) throw new IllegalArgumentException("C9 评分指标应为 AMOUNT 或 COUNT");
+                if (c.agreements().stream().noneMatch(a -> a.provider().equals(e.getKey()) && a.metric().equals(e.getValue())))
+                    throw new IllegalArgumentException("合作方 " + e.getKey() + " 没有配置 " + e.getValue() + " 协议，不能选为 C9 评分指标");
+            }
             c.todayUsd().values().forEach(x -> nonnegative(x));
             c.monthUsd().values().forEach(x -> nonnegative(x));
             if (c.monthCount().values().stream().anyMatch(x -> x == null || x < 0))
@@ -264,7 +283,7 @@ public class RoutingService {
         List<String> errors = validateRequest(req, cv.config());
         Result result;
         if (!errors.isEmpty())
-            result = new Result(id, req == null ? null : req.paymentId(), "REFER", "INVALID_REQUEST", null, List.of(), List.of(), null, cv.revision(), true, true, errors, null);
+            result = new Result(id, req == null ? null : req.paymentId(), "REFER", "INVALID_REQUEST", null, List.of(), List.of(), null, cv.revision(), true, true, errors, null, null);
         else result = evaluate(req, cv, id);
         docs.save(new RoutingDocument("DECISION-" + id, cv.revision(), encode(Map.of("request", req == null ? Map.of() : req, "response", result))));
         return result;
@@ -299,6 +318,10 @@ public class RoutingService {
         boolean fx = !r.debitCurrency().equals(r.paymentCurrency());
         // Freeze the balance view once per decision; every candidate sees this same snapshot version.
         var frozenNostro = nostroPositions.decisionSnapshots();
+        // C9：同一笔决策只读一次决策台账、只取一次生效版本；每个合作方的履约进度在同一时间点解析并缓存在本次决策内
+        var c9Stats = c9Mtd.snapshot(now);
+        var c9Rule = scoreRules.effectiveAt(C9ScoreService.RULE_CODE, now.toLocalDateTime());
+        Map<String, ScoreResult> c9Cache = new HashMap<>();   // 同一合作方多个候选（换汇渠道）共用一次解析与评分
         List<Candidate> all = new ArrayList<>();
         var txn = new C8Calculator.Txn(r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment());
         for (Provider p : providers.findAll()) {
@@ -381,8 +404,19 @@ public class RoutingService {
                 if (c8Score.scored()) c.scores.put("C8", n(c8Score.score()));
                 else if ("NOT_PUBLISHED".equals(c8Score.status()) && cfg.preferences().isEmpty()) c.scores.put("C8", n(0));
                 else if ("NOT_PUBLISHED".equals(c8Score.status())) c.scores.put("C8", n(C8Calculator.scoreFor(cfg.preferences(), p.code, txn)));
-                int agreement = C9Calculator.score(cfg.agreements().stream().filter(x -> x.provider().equals(p.code)).toList(), cfg.monthUsd().getOrDefault(p.code, BigDecimal.ZERO), cfg.monthCount().getOrDefault(p.code, 0L), now);
-                c.scores.put("C9", n(agreement));
+                // C9 履约评分：目标来自商业协议，MTD 来自决策台账；分数只来自已发布的 C9 评分规则（FIRST_MATCH），元数据出错记 ERROR 不给分
+                var c9Score = c9Cache.computeIfAbsent(p.code, code -> c9Scoring.evaluate(cfg, code, now, c9Stats, c9Rule));
+                c.c9Status = c9Score.status();
+                c.c9Score = c9Score.score();
+                c.c9ScoreGroup = c9Score.matchedGroupCode();
+                c.c9RuleVersion = c9Score.ruleVersion();
+                c.c9Message = c9Score.message();
+                if (c9Score.scored()) c.scores.put("C9", n(c9Score.score()));
+                else if ("NOT_PUBLISHED".equals(c9Score.status())) {
+                    // 没有已发布的 C9 评分规则：回退改造前的旧口径（配置里旧的手动 MTD 字段），行为与改造前一致
+                    int agreement = C9Calculator.score(cfg.agreements().stream().filter(x -> x.provider().equals(p.code)).toList(), cfg.monthUsd().getOrDefault(p.code, BigDecimal.ZERO), cfg.monthCount().getOrDefault(p.code, 0L), now);
+                    c.scores.put("C9", n(agreement));
+                }
             }
         }
         // 通过全部过滤但 C5 评分不可计算的候选：保留在 candidates 里（passed = true），不参与加权排序，并在结果消息里逐个说明——这不是 C5 剔除
@@ -417,7 +451,7 @@ public class RoutingService {
             else reason = "NO_ROUTE";
         }
         ZonedDateTime next = "FX_WINDOW_CLOSED".equals(reason) ? all.stream().filter(c -> only(c).equals(List.of("C10"))).map(c -> c.nextFxWindow).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null) : null;
-        return new Result(id, r.paymentId(), ordered.isEmpty() ? "REFER" : "ROUTE", reason, ordered.isEmpty() ? null : ordered.get(0), ordered.stream().skip(1).limit(2).toList(), all, next, cv.revision(), true, true, messages, outcome.match());
+        return new Result(id, r.paymentId(), ordered.isEmpty() ? "REFER" : "ROUTE", reason, ordered.isEmpty() ? null : ordered.get(0), ordered.stream().skip(1).limit(2).toList(), all, next, cv.revision(), true, true, messages, outcome.match(), usd);
     }
 
     public Object decision(String id) {

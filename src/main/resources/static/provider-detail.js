@@ -473,36 +473,32 @@ function renderFeeForm(entry = null) {
 }
 
 let agreementListing = null, agreementGood = '';
-const agreementMoney = value => Number(value??0).toLocaleString('en-US',{maximumFractionDigits:2});
+const agreementMoney = value => value == null ? '—' : Number(value).toLocaleString('en-US',{maximumFractionDigits:2});
 const agreementMetric = metric => metric==='AMOUNT'?'月累计金额 USD':'月累计笔数';
+const AGREEMENT_OUTCOME = {NO_TARGET:'无有效目标', TARGET_MET:'已达标', BEHIND_PACE:'进度落后', ON_PACE:'进度正常'};
+const AGREEMENT_C9_STATUS = {SCORED:'已评分', NOT_PUBLISHED:'评分规则未发布（按改造前旧口径计分）', NOT_MATCHED:'配置异常：没有评分组命中', ERROR:'评分出错', RULE_DISABLED:'评分规则已停用'};
+// 商业协议与月度进度：这里只维护月度目标（协议）；MTD 来自路由决策台账的真实统计（不能手填），C9 分数来自已发布的 C9 评分规则（c9.html）
 function renderAgreements(data) {
     agreementListing=data;
     const row=data.rows.find(item=>item.provider===code);
     if(!row){$('agreementsView').innerHTML='<div class="err">合作方履约数据不存在</div>';return;}
-    $('agreementsView').innerHTML=`<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 商业协议与月度进度</h2><div class="muted">配置版本 ${data.revision} · ${row.agreements.length} 条协议</div></div><button type="button" class="btn" data-agreement-new>＋ 新增协议</button></div>`
-      + `<div class="tablewrap"><table><thead><tr><th>履约指标</th><th>月度目标</th><th>当前 MTD</th><th>进度状态</th><th>C9 分数</th><th>操作</th></tr></thead><tbody>${row.agreements.map(a=>{const item=row.calculation.items.find(i=>i.metric===a.metric);return `<tr><td>${esc(agreementMetric(a.metric))}</td><td>${esc(agreementMoney(a.monthlyTarget))}</td><td>${esc(agreementMoney(a.metric==='AMOUNT'?row.monthUsd:row.monthCount))}</td><td>${esc(item?.outcome||'—')}</td><td>${esc(item?.score??0)} 分</td><td><button type="button" class="btn secondary tiny" data-agreement-edit="${esc(a.metric)}">编辑</button> <button type="button" class="btn secondary tiny" data-agreement-delete="${esc(a.metric)}">删除</button></td></tr>`;}).join('')||'<tr><td colspan="6">该合作方暂无商业协议，C9 得分为 0。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">当月第 ${esc(row.calculation.dayOfMonth)} / ${esc(row.calculation.daysInMonth)} 天 · 时间进度 ${esc(row.calculation.timePercent)}% · 多条协议取最高分：${esc(row.calculation.score)} 分。月度目标为 0 视为无目标。</div><div id="agreementFormPanel"></div>`
-      + `<div class="panel" style="background:#f8fbff;margin-top:16px"><h2>MTD 月累计（演示数据）</h2><button type="button" class="btn secondary tiny" data-agreement-mtd-edit>调整月度进度</button><form id="providerAgreementMtdForm" class="layout3" novalidate><div class="field"><label>月累计金额 USD *</label><input name="monthUsd" type="number" min="0" step="0.01" value="${esc(row.monthUsd)}" required></div><div class="field"><label>月累计笔数 *</label><input name="monthCount" type="number" min="0" step="1" value="${esc(row.monthCount)}" required></div><div class="actions" style="align-items:end"><button type="submit" class="btn">保存月度进度</button>${data.mtdConfigured?'<button type="button" class="btn secondary" data-agreement-mtd-delete>清除月度进度</button>':''}</div></form><div class="muted" style="margin-top:10px">实际环境由交易统计按月回填；清除演示记录后，两项累计按 0 计算。</div><div id="agreementMtdError" class="err" role="alert"></div></div>`
+    const dayInfo = row.mtdCutoff ? new Date(row.mtdCutoff) : null;
+    const metricChoices = [...new Set(row.agreements.map(a=>a.metric))];
+    const selectionNote = {EXPLICIT:'已显式选择', SINGLE:'只有一种协议指标，自动使用', AMBIGUOUS:'同时配置了金额与笔数目标但未选择：C9 评分报错，请先选择', NONE:'没有协议，C9 按无目标处理'}[row.metricSelection]||'—';
+    $('agreementsView').innerHTML=`<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 商业协议与月度进度</h2><div class="muted">配置版本 ${data.revision} · ${row.agreements.length} 条协议 · MTD 由路由决策台账自动统计</div></div><button type="button" class="btn" data-agreement-new>＋ 新增协议</button></div>`
+      + `<div class="tablewrap"><table><thead><tr><th>履约指标</th><th>月度目标</th><th>当月 MTD（真实）</th><th>进度状态</th><th>操作</th></tr></thead><tbody>${row.agreements.map(a=>`<tr><td>${esc(agreementMetric(a.metric))}${a.metric===row.targetMetric?' <span class="badge">C9 评分指标</span>':''}</td><td>${esc(agreementMoney(a.monthlyTarget))}</td><td>${esc(agreementMoney(a.mtd))}</td><td>${esc(AGREEMENT_OUTCOME[a.outcome]||a.outcome||'—')}</td><td><button type="button" class="btn secondary tiny" data-agreement-edit="${esc(a.metric)}">编辑</button> <button type="button" class="btn secondary tiny" data-agreement-delete="${esc(a.metric)}">删除</button></td></tr>`).join('')||'<tr><td colspan="5">该合作方暂无商业协议：C9 按无月度目标处理（0 分）。</td></tr>'}</tbody></table></div>`
+      + `<div class="notice">MTD 来源：${esc(row.mtdSource||'—')}${dayInfo?` · 统计截止 ${esc(row.mtdCutoff.replace('T',' ').replace(/\+.*$/,''))} HKT`:''} · 当月累计金额 ${esc(agreementMoney(row.monthUsd))} USD · 笔数 ${esc(row.monthCount)}。月度目标为 0 视为无有效目标。</div>`
+      + `<div class="panel" style="background:#f8fbff;margin-top:16px"><h2 style="margin:0 0 12px">C9 评分指标</h2><div class="muted" style="margin-bottom:10px">金额与笔数两种协议同时存在时，必须明确以哪一项计算 C9（不会自动组合两个目标）。${metricChoices.length<2?'当前只有一种协议指标，无需选择。':''} 当前：${esc(selectionNote)}</div>`
+      + (metricChoices.length?'<div class="actions">'+metricChoices.map(m=>`<button type="button" class="btn secondary tiny ${m===row.targetMetric?'':'secondary'}" data-agreement-metric="${esc(m)}" ${m===row.targetMetric?'disabled':''}>${m===row.targetMetric?'✓ ':''}以 ${esc(agreementMetric(m))} 计算 C9</button>`).join('')+'</div>':'')
+      + `<div class="notice" style="margin-top:12px"><b>C9 履约评分（已发布规则，当前时间）</b>：状态 ${esc(AGREEMENT_C9_STATUS[row.c9Status]||row.c9Status||'—')} · 得分 ${row.c9Score==null?'—':row.c9Score+' 分'} · 命中评分组 ${esc(row.c9ScoreGroup||'—')} · 规则版本 ${row.c9RuleVersion==null?'—':'v'+row.c9RuleVersion}<br><span class="muted">${esc(row.c9Message||'')}</span> · 评分组在 <a href="/c9.html?provider=${encodeURIComponent(code)}">C9 商业协议履约评分</a> 页维护</div></div>`
+      + `<div id="agreementFormPanel"></div>`
       + `<div id="agreementPageGood" class="good" role="status">${esc(agreementGood)}</div><div id="agreementPageError" class="err" role="alert"></div>`;
     prepareTabEditor('agreementsView', 'agreementFormPanel', '商业协议');
-    prepareTabEditor('agreementsView', 'providerAgreementMtdForm', '月度进度');
-    $('providerAgreementMtdForm').append($('agreementMtdError'));
 }
 function renderAgreementForm(entry = null) {
     $('agreementFormPanel').dataset.metric=entry?.metric??'';
     $('agreementFormPanel').innerHTML=`<form id="providerAgreementForm" class="panel" style="background:#f8fbff;margin-top:16px" novalidate><h2 style="margin:0 0 12px">${entry?'编辑':'新增'}商业协议 · ${esc(code)}</h2><div class="layout3"><div class="field"><label>履约指标 *</label><select name="metric"${entry?' disabled':''}><option value="AMOUNT"${entry?.metric==='AMOUNT'?' selected':''}>AMOUNT · 月累计金额 USD</option><option value="COUNT"${entry?.metric==='COUNT'?' selected':''}>COUNT · 月累计笔数</option></select></div><div class="field"><label>月度目标 *</label><input name="monthlyTarget" type="number" min="0" step="0.01" value="${esc(entry?.monthlyTarget??'')}" required></div></div><div id="agreementFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存协议</button><button type="button" class="btn secondary" data-agreement-cancel>取消</button></div></form>`;
     openTabEditor('agreementFormPanel');
-}
-async function deleteAgreementMtd() {
-    try{return await api('/c9/mtd/delete',{method:'POST',body:JSON.stringify({revision:agreementListing.revision,provider:code})});}
-    catch(error){
-        if(error.message!=='Not Found')throw error;
-        const current=await api('/routing/config');
-        if(current.revision!==agreementListing.revision)throw new Error('配置已更新，请刷新后重试');
-        if(!Object.prototype.hasOwnProperty.call(current.config.monthUsd,code)&&!Object.prototype.hasOwnProperty.call(current.config.monthCount,code))throw new Error('月度进度记录不存在');
-        delete current.config.monthUsd[code];delete current.config.monthCount[code];
-        return api('/routing/config',{method:'PUT',body:JSON.stringify(current)});
-    }
 }
 
 // 各页签的数据来源：准入规则、合作方限制取列表后按合作方筛选；变更记录取合作方管理的聚合接口；
@@ -514,10 +510,7 @@ const LOAD = {
     reaches: () => api('/c3/reaches'),
     limits: () => api('/c6/limits'),
     fees: () => api('/c7/fees'),
-    agreements: async () => {
-        const [listing, config] = await Promise.all([api('/c9/agreements'), api('/routing/config')]);
-        return {...listing, mtdConfigured: Object.prototype.hasOwnProperty.call(config.config.monthUsd,code) || Object.prototype.hasOwnProperty.call(config.config.monthCount,code)};
-    },
+    agreements: () => api('/c9/agreements'),
     schedules: () => api('/c5/schedules'),
     exclusions: async () => { const [rows, clients] = await Promise.all([api(`/exclusions?providerCode=${encodeURIComponent(code)}`), api('/clients')]); return {rows, clients}; },
     approvals: async () => { const [rows, clients] = await Promise.all([api(`/approvals?providerCode=${encodeURIComponent(code)}`), api('/clients')]); return {rows, clients}; },
@@ -867,36 +860,25 @@ $('feesView').addEventListener('submit', async e => {
     catch(failure){error.textContent=failure.message;save.disabled=false;}
 });
 $('agreementsView').addEventListener('click',async e=>{
-    if(e.target.closest('[data-agreement-mtd-edit]')){openTabEditor('providerAgreementMtdForm');return;}
     if(e.target.closest('[data-agreement-new]')){renderAgreementForm();return;}
     if(e.target.closest('[data-agreement-cancel]')){closeTabEditor('agreementFormPanel');return;}
     const row=agreementListing.rows.find(item=>item.provider===code);
     const edit=e.target.closest('[data-agreement-edit]');
     if(edit){const entry=row?.agreements.find(item=>item.metric===edit.dataset.agreementEdit);if(entry){renderAgreementForm(entry);}return;}
+    const pick=e.target.closest('[data-agreement-metric]');
+    if(pick){const metric=pick.dataset.agreementMetric;pick.disabled=true;$('agreementPageError').textContent='';try{await api('/c9/target-metric',{method:'PUT',body:JSON.stringify({revision:agreementListing.revision,provider:code,metric})});markChanged();agreementGood=`C9 评分指标已设为 ${agreementMetric(metric)}。`;await activate('agreements',true);}catch(error){$('agreementPageError').textContent=error.message;pick.disabled=false;}return;}
     const remove=e.target.closest('[data-agreement-delete]');
     if(remove){const metric=remove.dataset.agreementDelete;if(!row?.agreements.some(item=>item.metric===metric)||!confirm(`确定删除 ${code} 的 ${agreementMetric(metric)} 协议？该指标将按无月度目标评分。`))return;remove.disabled=true;try{await api('/c9/agreements/delete',{method:'POST',body:JSON.stringify({revision:agreementListing.revision,provider:code,metric})});markChanged();agreementGood=`${agreementMetric(metric)}协议已删除。`;await activate('agreements',true);}catch(error){$('agreementPageError').textContent=error.message;remove.disabled=false;}return;}
-    const clear=e.target.closest('[data-agreement-mtd-delete]');
-    if(clear){if(!confirm(`确定清除 ${code} 的月度进度演示数据？金额与笔数将按 0 计算。`))return;clear.disabled=true;try{await deleteAgreementMtd();markChanged();agreementGood='月度进度记录已清除，两项累计按 0 计算。';await activate('agreements',true);}catch(error){$('agreementMtdError').textContent=error.message;clear.disabled=false;}}
 });
 $('agreementsView').addEventListener('submit',async e=>{
-    if(e.target.id==='providerAgreementForm'){
-        e.preventDefault();const form=e.target,error=$('agreementFormError');
-        const metric=$('agreementFormPanel').dataset.metric||form.elements.metric.value;
-        const raw=form.elements.monthlyTarget.value;
-        if(raw===''||!Number.isFinite(Number(raw))||Number(raw)<0){error.textContent='月度目标必须为非负数字';return;}
-        const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
-        try{await api('/c9/agreements',{method:'PUT',body:JSON.stringify({revision:agreementListing.revision,provider:code,metric,monthlyTarget:Number(raw)})});markChanged();agreementGood=`${agreementMetric(metric)}协议已保存。`;await activate('agreements',true);}
-        catch(failure){error.textContent=failure.message;save.disabled=false;}
-        return;
-    }
-    if(e.target.id==='providerAgreementMtdForm'){
-        e.preventDefault();const form=e.target,error=$('agreementMtdError');
-        const usd=form.elements.monthUsd.value,count=form.elements.monthCount.value;
-        if(usd===''||count===''||!Number.isFinite(Number(usd))||Number(usd)<0||!Number.isInteger(Number(count))||Number(count)<0){error.textContent='月累计金额须为非负数字，笔数须为非负整数';return;}
-        const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
-        try{await api('/c9/mtd',{method:'PUT',body:JSON.stringify({revision:agreementListing.revision,provider:code,monthUsd:Number(usd),monthCount:Number(count)})});markChanged();agreementGood='月度进度已保存。';await activate('agreements',true);}
-        catch(failure){error.textContent=failure.message;save.disabled=false;}
-    }
+    if(e.target.id!=='providerAgreementForm')return;
+    e.preventDefault();const form=e.target,error=$('agreementFormError');
+    const metric=$('agreementFormPanel').dataset.metric||form.elements.metric.value;
+    const raw=form.elements.monthlyTarget.value;
+    if(raw===''||!Number.isFinite(Number(raw))||Number(raw)<0){error.textContent='月度目标必须为非负数字';return;}
+    const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
+    try{await api('/c9/agreements',{method:'PUT',body:JSON.stringify({revision:agreementListing.revision,provider:code,metric,monthlyTarget:Number(raw)})});markChanged();agreementGood=`${agreementMetric(metric)}协议已保存。`;await activate('agreements',true);}
+    catch(failure){error.textContent=failure.message;save.disabled=false;}
 });
 $('schedulesView').addEventListener('click', async e => {
     if(e.target.closest('[data-schedule-new]')){renderScheduleForm();return;}

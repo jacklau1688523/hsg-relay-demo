@@ -229,7 +229,8 @@ public class ProviderManagementService {
         return new RoutingConfig(c.hkdRates(), others(c.reaches(), code, Reach::provider), others(c.balances(), code, Balance::provider),
                 others(c.fees(), code, Fee::provider), others(c.fxWindows(), code, FxWindow::provider), others(c.preferences(), code, Preference::provider),
                 others(c.agreements(), code, Agreement::provider), c.weights(), withoutKey(c.todayUsd(), code), withoutKey(c.monthUsd(), code),
-                withoutKey(c.monthCount(), code), c.hongKongHolidays());
+                withoutKey(c.monthCount(), code), c.hongKongHolidays(),
+                withoutKey(c.c9TargetMetrics(), code));
     }
 
     private static <T> List<T> others(List<T> rows, String code, Function<T, String> provider) {

@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>HSG RELAY | C9 商业协议履约</title>
+    <title>HSG RELAY | C8 偏好规则评分</title>
     <link rel="stylesheet" href="/hsg-style.css">
     <style>
         .wide {
@@ -36,13 +36,13 @@
             color: #708399
         }
 
-        .c9-grid {
+        .c5-grid {
             display: grid;
             grid-template-columns:minmax(0, 1fr) 390px;
             gap: 18px
         }
 
-        .c9-grid > section, .c9-grid > aside {
+        .c5-grid > section, .c5-grid > aside {
             min-width: 0
         }
 
@@ -68,7 +68,17 @@
         }
 
         .tablewrap {
-            max-height: 420px
+            max-height: 400px
+        }
+
+        textarea {
+            width: 100%;
+            padding: 10px;
+            font: inherit;
+            border: 1px solid #cdd8e7;
+            border-radius: 6px;
+            min-height: 110px;
+            color: #243b59
         }
 
         .notice {
@@ -90,18 +100,18 @@
             margin: 6px 0
         }
 
+        .score-result.zero {
+            background: #fff8ec;
+            border-color: #f0d29d
+        }
+
+        .score-result.zero b {
+            color: #a66b11
+        }
+
         .score-result small {
             font-size: 12px;
             color: #4f6d8f
-        }
-
-        .score-result.behind {
-            background: #fff4f2;
-            border-color: #f3c9c0
-        }
-
-        .score-result.behind b {
-            color: #bf3b1f
         }
 
         .step {
@@ -130,6 +140,21 @@
             margin-top: 5px
         }
 
+        .daylist {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin: 12px 0
+        }
+
+        .day {
+            padding: 6px 9px;
+            border: 1px solid #d9e3ef;
+            border-radius: 5px;
+            font-size: 12px;
+            background: #f8faff
+        }
+
         .samples {
             display: flex;
             gap: 6px;
@@ -145,86 +170,330 @@
             display: none
         }
 
-        .score-badge {
-            display: inline-block;
-            padding: 2px 8px;
+        /* 评分规则页签：评分组卡片。草稿区的分数与已发布版本分区展示，草稿不做成「已生效」的样子 */
+        .scorebar {
+            display: flex;
+            gap: 10px;
+            align-items: end;
+            flex-wrap: wrap;
+            margin-top: 16px;
+            padding-top: 16px;
+            border-top: 1px solid #e5eaf2
+        }
+
+        .scorebar .field {
+            min-width: 200px
+        }
+
+        .scorecard.draft {
+            border: 1px dashed #9dbbe3;
+            background: #fbfdff
+        }
+
+        .groupcard {
+            border: 1px solid #dae6f5;
+            border-left: 4px solid #7fb0ee;
             border-radius: 10px;
+            padding: 16px;
+            margin-bottom: 14px;
+            background: #fff
+        }
+
+        .groupcard.changed {
+            border-left-color: #d79a2b
+        }
+
+        .groupcard.off {
+            opacity: .62
+        }
+
+        /* 优先级圆标（评分组卡片头部和试算结果的逐组明细共用） */
+        .gprio {
+            flex: none;
+            min-width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            background: #1265d7;
+            color: #fff;
             font-weight: 700;
+            text-align: center;
+            line-height: 30px
+        }
+
+        /* 卡片头部固定分栏：优先级 / 编码 / 名称 / 分数 / 启用 一行，标识和操作按钮第二行；名称再长也在格内，不撑破卡片 */
+        .groupcard .ghead {
+            display: grid;
+            grid-template-columns: auto minmax(130px, 1fr) minmax(170px, 1.5fr) auto auto;
+            gap: 10px;
+            align-items: end;
+            margin-bottom: 12px
+        }
+
+        .groupcard .ghead .gprio {
+            align-self: center
+        }
+
+        .groupcard .ghead [data-roletag] {
+            grid-column: 1 / 4;
+            justify-self: start;
+            align-self: center
+        }
+
+        .groupcard .ghead .field {
+            min-width: 0
+        }
+
+        .groupcard .gscore input {
+            width: 92px;
+            font-size: 17px;
+            font-weight: 700;
+            color: #155fbc;
+            text-align: center
+        }
+
+        .groupcard .gtools {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            grid-column: 4 / 6;
+            justify-self: end
+        }
+
+        .c5e-group{border:1px solid #cad9ec;border-radius:9px;padding:14px;margin:12px 0;background:#f8fbff}
+        .c5e-group .c5e-group{margin-left:16px;background:#fff}
+        .c5e-head,.c5e-line{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap;min-width:0}
+        .c5e-line > *{min-width:0}
+        .c5e-line input,.c5e-line select{max-width:100%}
+        .c5e-head strong{flex:1;min-width:120px}
+        .c5e-head select{width:190px}
+        .c5e-line select:first-child{flex:2;min-width:150px}
+        .c5e-line select:nth-child(2){flex:1;min-width:100px}
+        .c5e-line input,.c5e-line select:nth-child(3){flex:1.5;min-width:120px}
+        .c5e-join{font-size:12px;font-weight:700;color:#2763ad;margin-left:16px}
+        .c5e-fn{border:1px dashed #b9cde8;border-radius:8px;padding:10px;margin:8px 0;background:#fff}
+        .c5e-args{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;margin:8px 0}
+        .c5e-arg label{font-size:12px;font-weight:650;display:block;margin-bottom:4px}
+        .c5e-arg input{width:100%}
+        .c5e-note{min-height:16px;margin-bottom:4px}
+        .gcheck{font-size:13px;line-height:1.7;display:flex;align-items:center;gap:6px;white-space:nowrap}
+        /* 评分组「适用合作方」：复选框清单复用 C2 监管能力标签（合作方编辑页）的 .tagcheck / .tag-grid 样式 */
+        .tag-grid {
+            display: flex;
+            gap: 9px;
+            flex-wrap: wrap
+        }
+        .tagcheck {
+            display: flex;
+            align-items: center;
+            gap: 7px;
             font-size: 12px;
-            margin: 1px 2px
-        }
-
-        .score-0 {
-            background: #e3f4e8;
-            color: #0a7a3d
-        }
-
-        .score-50 {
-            background: #e8f0fd;
-            color: #155fbc
-        }
-
-        .score-100 {
-            background: #fdeeea;
-            color: #bf3b1f
-        }
-
-        .outcome {
-            display: block;
-            font-size: 12px;
-            color: #5d7290;
-            margin-top: 3px
-        }
-
-        .pacebar {
-            position: relative;
-            height: 10px;
-            background: #e8eef7;
-            border-radius: 6px;
-            margin: 7px 0 3px;
-            overflow: hidden
-        }
-
-        .pacebar .fill {
-            height: 100%;
-            background: linear-gradient(90deg, #2e8bd6, #155fbc);
+            padding: 8px 10px;
+            background: #f5f8fc;
+            border: 1px solid #d7e2ef;
             border-radius: 6px
         }
+        .tagcheck input {
+            width: 15px;
+            min-height: 15px;
+            margin: 0
+        }
+        .tagcheck.stale {
+            border-style: dashed
+        }
+        .pscope {
+            border: 1px solid #e3ebf6;
+            border-radius: 8px;
+            background: #fbfcfe;
+            padding: 10px 12px;
+            margin-bottom: 12px
+        }
+        .pscope-title {
+            font-size: 12px;
+            font-weight: 650;
+            margin-bottom: 6px
+        }
+        .pscope-modes, .pscope-tools {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 8px
+        }
+        .pscope-tools input[type=search] {
+            max-width: 240px
+        }
+        .pscope .tag-grid {
+            max-height: 190px;
+            overflow: auto;
+            padding: 2px
+        }
+        .pscope [data-pscope-note]:empty {
+            display: none
+        }
+        .gout.skipped {
+            opacity: .75
+        }
+        .gcheck div{padding:2px 0}
+        .pubtable td.num{text-align:center;font-weight:700}
 
-        .pacebar .mark {
-            position: absolute;
-            top: -2px;
-            bottom: -2px;
-            width: 2px;
-            background: #d98a1f
+        .context {
+            white-space: normal;
+            line-height: 1.6
         }
 
-        .pace-note {
-            font-size: 11px;
-            color: #71849c
-        }
-
-        .linklike {
-            background: none;
-            border: 0;
-            color: #1463cc;
-            cursor: pointer;
-            padding: 0;
-            font: inherit;
-            text-align: left;
-            text-decoration: underline
-        }
-
-        .agreements {
-            line-height: 1.9
+        .score-table {
+            margin-top: 15px
         }
 
         #formPanel {
             scroll-margin-top: 15px
         }
 
+        /* 速度评分规则页签：左侧评分组约 60%，右侧「模拟试算 + 试算结果」约 40%。两栏都 minmax(0, …) + min-width:0，内容再长也只在栏内换行或内部滚动 */
+        .scoreGrid {
+            display: grid;
+            grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+            gap: 18px;
+            align-items: start;
+            margin-bottom: 16px
+        }
+
+        .scoreGrid > *, .scoreGrid .panel {
+            min-width: 0
+        }
+
+        /* 右栏随页面吸顶，高度不超过一屏，整栏内部滚动：试算完成后结果滚到栏顶，用整栏高度查看；往上滚回到表单 */
+        .scoreRight {
+            position: sticky;
+            top: 14px;
+            max-height: calc(100vh - 28px);
+            overflow: auto;
+            padding: 4px 8px 16px 4px;
+            margin: -4px -8px 0 -4px;
+            scrollbar-width: thin
+        }
+
+        /* 试算表单：按可用宽度自动排 1–3 列，模拟当前时间和请求起息日整行 */
+        .simform {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+            gap: 8px
+        }
+
+        .simform .field label {
+            margin-bottom: 4px
+        }
+
+        .simform input, .simform select {
+            min-height: 32px;
+            padding: 5px 9px
+        }
+
+        /* 右栏结果区的分数头部：窄栏里用紧凑版（大号分数块留给截单页签） */
+        .score-result.compact {
+            padding: 12px 14px;
+            margin-bottom: 4px
+        }
+
+        .score-result.compact b {
+            display: inline-block;
+            font-size: 24px;
+            margin: 0 0 0 10px;
+            vertical-align: -3px
+        }
+
+        .score-result.compact small {
+            display: block;
+            margin-top: 4px;
+            line-height: 1.6
+        }
+
+        /* 试算结果：概览键值 */
+        .kvsec {
+            border-top: 1px solid #edf1f6;
+            padding: 9px 0 1px
+        }
+
+        .kvtitle {
+            font-size: 12px;
+            font-weight: 750;
+            color: #4f6d8f;
+            margin-bottom: 5px
+        }
+
+        .kv {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            gap: 4px 12px;
+            margin: 0;
+            font-size: 13px
+        }
+
+        .kv dt {
+            color: #748298;
+            white-space: nowrap
+        }
+
+        .kv dd {
+            margin: 0;
+            font-weight: 650;
+            overflow-wrap: anywhere
+        }
+
+        .kv dd .muted {
+            font-weight: 400
+        }
+
+        /* 试算结果：评分组逐组结果（窄栏里用列表，不用宽表） */
+        .gout {
+            display: flex;
+            gap: 10px;
+            padding: 9px 8px;
+            border-top: 1px solid #edf1f6;
+            font-size: 13px;
+            line-height: 1.6
+        }
+
+        .gout > div {
+            min-width: 0;
+            overflow-wrap: anywhere
+        }
+
+        .gout.hit {
+            background: #edf5ff
+        }
+
+        .gout .gprio {
+            height: 24px;
+            min-width: 24px;
+            line-height: 24px;
+            font-size: 12px
+        }
+
+        .gout .muted {
+            font-size: 12px
+        }
+
+        /* 出结果之后评分规则或试算输入改过：旧结果变淡并显示「需要重新试算」 */
+        #scoreSimResult.stale {
+            opacity: .55
+        }
+
+        @media (max-width: 1300px) {
+            .scoreGrid {
+                grid-template-columns: minmax(0, 1fr)
+            }
+
+            .scoreRight {
+                position: static;
+                max-height: none;
+                padding: 0;
+                margin: 0
+            }
+        }
+
         @media (max-width: 1350px) {
-            .c9-grid {
+            .c5-grid {
                 grid-template-columns:minmax(0, 1fr)
             }
 
@@ -234,7 +503,32 @@
 
             .simlayout {
                 display: grid;
-                grid-template-columns:minmax(0, 1fr) minmax(0, 1fr)
+                grid-template-columns:minmax(0, 1fr) minmax(0, 1fr);
+                gap: 18px
+            }
+        }
+
+        @media (max-width: 850px) {
+            .toplinks {
+                display: flex;
+                gap: 10px;
+                margin-bottom: 12px
+            }
+
+            .simlayout {
+                display: block
+            }
+
+            .scorecards {
+                gap: 8px
+            }
+
+            .scorecard {
+                padding: 12px
+            }
+
+            .layout3 {
+                grid-template-columns:1fr 1fr
             }
         }
     </style>
@@ -263,7 +557,6 @@
         <div class="navhead">工具</div>
         <div class="nav" onclick="location.href='/fields.html'">▦ &nbsp; 元数据中心</div>
         <div class="nav" onclick="location.href='/mtd.html'">◷ &nbsp; MTD 模拟数据</div>
-
     </aside>
     <main class="main">
         <div class="top">
@@ -271,122 +564,152 @@
             <div style="font-size:12px;font-weight:400">演示环境 · HKT &nbsp; ◉ ops.demo</div>
         </div>
         <div class="content">
-            <div class="toplinks"><a href="/providers.html">合作方管理</a><a href="/c5.html">C5 起息日</a><a
-                    href="/routing.html">全流程 Check</a></div>
+            <div class="toplinks"><a href="/providers.html">合作方管理</a><a href="/routing.html">全流程 Check</a><a href="/score-weights.html">评分权重</a></div>
             <div class="heading"><h1>C9 商业协议履约评分</h1>
-                <div class="muted">按合作方商业协议的月度目标与 MTD 月累计（金额或笔数）对比当月日期进度评分。C9
-                    为打分项，任何分数都不会剔除候选。
+                <div class="muted">按合作方的商业协议月度目标与当月真实累计（MTD）评分：无目标或目标已完成 0 分，进度落后 100 分，进度正常 50 分。
+                    C9 为打分项，不过滤候选，分数按 W4 权重参与综合评分。评分组在这里维护；月度目标在合作方详情「商业协议与月度进度」维护。
                 </div>
             </div>
-            <div class="scorecards">
-                <div class="scorecard"><span>无月度目标 · 或 MTD 已 ≥ 月度目标</span><b>0 分</b><span>协议未设目标/目标为0，或本月已达标，不额外引流</span>
-                </div>
-                <div class="scorecard"><span>进度正常（未达标但未落后）</span><b>50 分</b><span>MTD ≥ 目标 ×（当月日期 ÷ 当月总天数）</span>
-                </div>
-                <div class="scorecard"><span>进度落后</span><b>100
-                    分</b><span>MTD ＜ 目标 ×（当月日期 ÷ 当月总天数），路由加权引流</span></div>
-            </div>
+            <div class="scorecards" id="scoreCards" aria-live="polite"></div>
             <div class="tabs">
-                <button class="tab sel">商业协议与月度进度查询</button>
-                <span class="muted" id="revision" style="align-self:center"></span></div>
-            <div id="pageError" class="err" role="alert"></div>
-            <div class="c9-grid">
-                <section>
-                    <div class="panel">
-                        <div class="filterbar">
-                            <div class="field"><label for="filterProvider">合作方</label><select
-                                    id="filterProvider"></select></div>
-                            <div class="field"><label for="filterOutcome">履约状态</label><select id="filterOutcome">
-                                <option value="">全部</option>
-                                <option value="NO_TARGET">无月度目标</option>
-                                <option value="TARGET_MET">已达标</option>
-                                <option value="ON_PACE">进度正常</option>
-                                <option value="BEHIND_PACE">进度落后</option>
-                            </select></div>
-                            <button class="btn" id="query">查询</button>
-                            <button class="btn secondary" id="refresh">↻ 刷新</button>
-                        </div>
-                    </div>
-                    <div class="panel">
-                        <div class="rulebar"><h2 id="rowCount" style="margin:0">合作方履约进度</h2><span class="muted">同一合作方可配多条协议，得分取最高分</span>
-                        </div>
-                        <div class="tablewrap">
-                            <table>
-                                <thead>
-                                <tr>
-                                    <th>合作方</th>
-                                    <th>商业协议（9.3）</th>
-                                    <th>MTD 月累计</th>
-                                    <th>当月进度</th>
-                                    <th>履约进度 vs 基准</th>
-                                    <th>C9 得分</th>
-                                    <th>操作</th>
-                                </tr>
-                                </thead>
-                                <tbody id="rows"></tbody>
-                            </table>
-                        </div>
-                        <div class="notice">进度基准＝月度目标 ×（当月日期 ÷ 当月总天数），按香港自然月计算；AMOUNT
-                            按美元等价金额、COUNT 按交易笔数。MTD 为演示输入，真实环境由交易统计按月回填。此处仅供查询；请在合作方详情的“商业协议与月度进度”页签维护。
-                        </div>
-                    </div>
-                </section>
-                <aside class="rightPanel">
-                    <div class="panel">
-                        <div class="ptitle">C9 履约评分试算</div>
-                        <form id="simForm">
-                            <div class="layout2">
-                                <div class="field wide"><label for="simProvider">合作方 *</label><select
-                                        id="simProvider"></select></div>
-                                <div class="field"><label for="simMetric">履约指标（留空按已保存协议）</label><select
-                                        id="simMetric">
-                                    <option value="">按已保存协议</option>
-                                    <option value="AMOUNT">AMOUNT · 金额</option>
-                                    <option value="COUNT">COUNT · 笔数</option>
-                                </select></div>
-                                <div class="field"><label for="simTarget">月度目标（留空用已保存值）</label><input
-                                        id="simTarget" type="number" min="0" step="0.01" placeholder="留空用已保存值">
-                                </div>
-                                <div class="field"><label for="simUsd">MTD 月累计金额 USD</label><input id="simUsd"
-                                                                                                        type="number"
-                                                                                                        min="0"
-                                                                                                        step="0.01"
-                                                                                                        placeholder="留空用已保存值">
-                                </div>
-                                <div class="field"><label for="simCount">MTD 月累计笔数</label><input id="simCount"
-                                                                                                      type="number"
-                                                                                                      min="0" step="1"
-                                                                                                      placeholder="留空用已保存值">
-                                </div>
-                                <div class="field wide"><label for="at">模拟评估时间（HKT）</label><input id="at"
-                                                                                                        type="datetime-local"
-                                                                                                        step="1"></div>
-                            </div>
-                            <div class="notice">留空的字段使用已保存的协议及
-                                MTD；填写即覆盖本次试算，不会保存。时间留空取当前香港时间。
-                            </div>
-                            <div class="samples">
-                                <button type="button" class="btn secondary tiny" data-sample="met">示例：已达标</button>
-                                <button type="button" class="btn secondary tiny" data-sample="normal">进度正常</button>
-                                <button type="button" class="btn secondary tiny" data-sample="behind">进度落后</button>
-                                <button type="button" class="btn secondary tiny" data-sample="none">无目标</button>
-                            </div>
-                            <button class="btn" id="simulate" type="submit" style="width:100%;margin-top:15px">▶
-                                计算履约评分
-                            </button>
-                        </form>
-                    </div>
-                    <div class="panel">
-                        <div id="simResult" class="notice" role="status">选择合作方后点击「计算履约评分」，查看当月进度基准、MTD
-                            对比和 0/50/100 分判定依据。
-                        </div>
-                    </div>
-                </aside>
+                <button class="tab sel" data-tab="score">履约评分规则</button>
+                <button class="tab" data-tab="agreements">商业协议与真实 MTD</button>
+                <button class="tab" data-tab="history">历史版本</button>
+                <button class="tab" data-tab="audits">操作审计</button>
+                <span class="muted" id="revision" style="align-self:center"></span>
             </div>
-            <div class="footer">HSG RELAY · C9 商业协议履约 · 演示环境</div>
+            <div id="pageError" class="err" role="alert"></div>
+            <div id="tabScore">
+                <div class="scoreGrid">
+                    <section class="panel scoreLeft">
+                        <div class="rulebar">
+                            <div><h2 style="margin:0">履约评分规则 <span class="muted" id="scoreMeta"></span></h2>
+                                <div class="muted">评分模式 FIRST_MATCH：按顺序判断已启用的评分组，第一个命中的给出分数；没有评分组命中是配置异常（不默认给 100 或 50）。
+                                    条件用履约元数据字段表达：c9HasMonthlyTarget、c9TargetReached、c9ProgressBehind 等。修改从草稿开始，发布后生成新的不可变版本。
+                                </div>
+                            </div>
+                            <span id="scoreState"></span></div>
+                        <div id="scoreGroups"></div>
+                        <div class="actions"><button type="button" class="btn secondary" id="scoreAdd">＋ 新增评分组</button></div>
+                        <div class="scorebar">
+                            <div class="field"><label for="scoreOperator">操作人 *</label><input id="scoreOperator" placeholder="保存草稿 / 发布必填"
+                                                                                                       maxlength="64"
+                                                                                                       autocomplete="off"></div>
+                            <button type="button" class="btn secondary" id="scoreValidate">校验规则</button>
+                            <button type="button" class="btn secondary" id="scoreSimulate">模拟试算</button>
+                            <button type="button" class="btn secondary" id="scoreSave">保存草稿</button>
+                            <button type="button" class="btn" id="scorePublish">发布</button>
+                        </div>
+                        <div id="scoreCheck" role="status"></div>
+                    </section>
+                    <aside class="scoreRight">
+                        <div class="panel">
+                            <div class="ptitle">模拟试算 <span class="muted">用当前页面上的评分组逐组判断（首个命中）</span></div>
+                            <form id="scoreSimForm">
+                                <div class="simform">
+                                    <div class="field"><label for="scoreSimProvider">合作方 *</label><select id="scoreSimProvider"></select></div>
+                                    <div class="field wide"><label for="scoreSimAt">决策时间（HKT）</label><input id="scoreSimAt"
+                                                                                                                type="datetime-local"
+                                                                                                                step="60"></div>
+                                    <div class="field wide"><label for="scoreSimMetric">目标类型（覆盖，可选）</label><select id="scoreSimMetric">
+                                        <option value="">按合作方商业协议配置 / C9 评分指标</option>
+                                        <option value="AMOUNT">AMOUNT · 月累计金额 USD</option>
+                                        <option value="COUNT">COUNT · 月累计笔数</option>
+                                    </select></div>
+                                    <div class="field"><label for="scoreSimTarget">月度目标（覆盖，可选）</label><input id="scoreSimTarget" type="number"
+                                                                                                                min="0"
+                                                                                                                step="0.000001"
+                                                                                                                placeholder="留空用协议目标"></div>
+                                    <div class="field"><label for="scoreSimMtd">MTD 实际值（覆盖，可选）</label><input id="scoreSimMtd" type="number"
+                                                                                                                min="0"
+                                                                                                                step="0.000001"
+                                                                                                                placeholder="留空用真实 MTD"></div>
+                                </div>
+                                <div class="notice">目标与 MTD 默认取<b>真实数据</b>（合作方商业协议 + 路由决策台账统计）。覆盖值只在本次试算内有效，
+                                    <b>不会写入</b>商业协议或 MTD。试算不写任何数据；正式评分只认已发布的版本。</div>
+                                <button class="btn" id="scoreSimRun" type="submit" style="width:100%;margin-top:12px">▶ 用当前评分组试算
+                                </button>
+                            </form>
+                        </div>
+                        <div class="panel" id="scoreSimPanel">
+                            <div class="ptitle">试算结果</div>
+                            <div id="scoreSimStale" class="notice warn hidden" role="status">评分规则或试算输入在出结果之后有修改，下面的结果<b>需要重新试算</b>，已不代表当前配置。</div>
+                            <div id="scoreSimResult" class="notice" role="status">
+                                草稿不需要先保存即可试算。点击「用当前评分组试算」查看本次解析的全部履约元数据（含来源与统计截止时间）、每个评分组的条件结果，以及命中的评分组和 C9 得分。
+                            </div>
+                        </div>
+                    </aside>
+                </div>
+            </div>
+            <div id="tabAgreements" class="hidden">
+                <div class="panel">
+                    <div class="rowbetween"><div class="ptitle" style="margin:0">商业协议与真实 MTD（只读）</div><span class="muted" id="agreementsMeta"></span></div>
+                    <div class="notice">月度目标与 C9 评分指标在 <a href="/providers.html">合作方管理 → 商业协议与月度进度</a> 维护，这里不重复配置；MTD 由路由决策台账按「合作方 + 月份」自动统计。</div>
+                    <div class="tablewrap"><table>
+                        <thead><tr><th>合作方</th><th>评分指标</th><th>月度目标</th><th>当月 MTD 金额 USD</th><th>当月 MTD 笔数</th><th>MTD 来源 / 截止</th><th>C9 状态</th><th>C9 得分</th><th>命中评分组</th></tr></thead>
+                        <tbody id="agreementsRows"></tbody>
+                    </table></div>
+                    <div class="muted" id="agreementsError"></div>
+                </div>
+            </div>
+            <div id="tabHistory" class="hidden">
+                <div class="panel">
+                    <div class="rowbetween"><div class="ptitle" style="margin:0">当前生效的已发布版本</div><span class="muted"
+                                                                                             id="scoreEffective"></span></div>
+                    <div id="scorePublished"></div>
+                </div>
+                <div class="panel">
+                    <div class="ptitle">历史版本（不可变）与回放</div>
+                    <div class="tablewrap"><table>
+                        <thead>
+                        <tr>
+                            <th>版本</th>
+                            <th>生效时间</th>
+                            <th>发布时间 / 发布人</th>
+                            <th>评分组</th>
+                            <th>说明</th>
+                            <th>回放</th>
+                        </tr>
+                        </thead>
+                        <tbody id="scoreHistory"></tbody>
+                    </table></div>
+                    <div class="notice">回放用指定的已发布版本按试算输入重新评分，只用于核对历史结果，不改变当前生效版本，也不修改评分草稿。
+                        回放结果显示在「履约评分规则」页签右侧的试算结果区，并标明所用版本。</div>
+                    <div class="muted" id="scoreReplayInput"></div>
+                </div>
+            </div>
+            <div id="tabAudits" class="hidden">
+                <div class="panel">
+                    <div class="ptitle">操作审计</div>
+                    <div class="tablewrap"><table>
+                        <thead>
+                        <tr>
+                            <th>时间</th>
+                            <th>操作</th>
+                            <th>操作人</th>
+                            <th>版本</th>
+                        </tr>
+                        </thead>
+                        <tbody id="scoreAudits"></tbody>
+                    </table></div>
+                </div>
+            </div>
+            <div class="footer">HSG RELAY · C9 商业协议履约评分 · 演示环境</div>
         </div>
     </main>
 </div>
+<script src="/operator-labels.js"></script>
+<script>window.SCORE_PAGE = {
+    ruleCode: 'C9', base: '/c9/score-rule', matchMode: 'FIRST_MATCH', modeText: '首个命中 FIRST_MATCH',
+    groupPrefix: 'C9-GROUP', defaultScope: 'ALL', newGroupScore: 50, scoreLabel: '分数', ruleName: 'C9',
+    publishedNotice: '还没有已发布的 C9 评分规则：路由执行时按改造前的旧口径计算履约分。请在上方配置评分组并发布。',
+    emptyNotice: '草稿里没有评分组。发布前至少需要一个已启用的评分组，且三个布尔字段的 8 种取值组合都必须有评分组命中（发布校验会穷举），否则不能发布。',
+    simFields: ['scoreSimProvider', 'scoreSimAt', 'scoreSimMetric', 'scoreSimTarget', 'scoreSimMtd'],
+    simRequest: () => c9SimRequest(), showTab: name => c9ShowTab(name), render: (r, requested, compact, input) => c9RenderSimulation(r, input),
+    cards: published => c9RenderScoreCards(published)
+};</script>
+<script src="/c5-conditions.js"></script>
 <script src="/c9.js"></script>
+<script src="/c5-score.js"></script>
 </body>
 </html>
