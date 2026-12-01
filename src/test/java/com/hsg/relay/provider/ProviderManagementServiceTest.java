@@ -109,7 +109,7 @@ class ProviderManagementServiceTest {
     }
 
     @Test
-    void notLiveProviderExcludedUnlessExplicitlyIncludedInSimulation() throws Exception {
+    void notLiveProviderExcludedAndIncludeProvidersLimitsSimulationToThoseProviders() throws Exception {
         var p = providers.findById("PROV-W").orElseThrow();
         var v = service.update("PROV-W", input("PROV-W", "NOT_LIVE", "API", null, 20, List.of("LOCAL_CLEARING"), p.version));
         ObjectNode req = (ObjectNode) json.readTree("""
@@ -119,8 +119,10 @@ class ProviderManagementServiceTest {
                  "requestedValueDate":"2026-11-20","at":"2026-11-20T10:00:00+08:00"}
                 """);
         assertThat(routing.simulate(json.convertValue(req, RoutingService.Request.class)).candidates()).extracting(c -> c.providerCode).doesNotContain("PROV-W");
+        // includeProviders 有值：只校验这些合作方（未上线也参与），其他合作方全部忽略
         req.putArray("includeProviders").add("PROV-W");
-        assertThat(routing.simulate(json.convertValue(req, RoutingService.Request.class)).candidates()).extracting(c -> c.providerCode).contains("PROV-W");
+        assertThat(routing.simulate(json.convertValue(req, RoutingService.Request.class)).candidates()).extracting(c -> c.providerCode)
+                .isNotEmpty().containsExactly("PROV-W");
     }
 
     @Test

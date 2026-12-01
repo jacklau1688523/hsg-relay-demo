@@ -339,7 +339,7 @@ public class RoutingService {
         if (r.clientSegment() == null || r.clientSegment().isBlank() || r.directorUboNationalities() == null || r.directorUboNationalities().stream().anyMatch(x -> x == null || !x.matches("[A-Z]{2}")))
             e.add("客户层级及董事/UBO国籍列表必填");
         if (r.includeProviders() != null && r.includeProviders().stream().anyMatch(x -> x == null || !providers.existsById(x)))
-            e.add("包含的合作方无效");
+            e.add("指定校验的合作方无效");
         return e;
     }
 
@@ -358,8 +358,11 @@ public class RoutingService {
         Map<String, ScoreResult> c9Cache = new HashMap<>();   // 同一合作方多个候选（换汇渠道）共用一次解析与评分
         List<Candidate> all = new ArrayList<>();
         var txn = new C8Calculator.Txn(r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment());
+        // includeProviders 有值时只校验这些合作方（不论是否上线），其他合作方一律忽略；为空时按正式口径只看 LIVE
+        List<String> only = r.includeProviders() == null ? List.of()
+                : r.includeProviders().stream().filter(x -> x != null && !x.isBlank()).map(String::trim).toList();
         for (Provider p : providers.findAll()) {
-            if (!"LIVE".equals(p.status) && (r.includeProviders() == null || !r.includeProviders().contains(p.code)))
+            if (!only.isEmpty() ? !only.contains(p.code) : !"LIVE".equals(p.status))
                 continue;
             List<String> venues = new ArrayList<>();
             if (!fx) venues.add("NONE");
