@@ -145,8 +145,8 @@
             </div>
             <div class="tabs">
                 <button class="tab sel" data-tab="rules">限额规则配置</button>
-                <button class="tab" data-tab="history">历史版本</button>
-                <button class="tab" data-tab="audit">操作审计</button>
+                <button class="tab" data-tab="history" style="display:none">历史版本</button>
+                <button class="tab" data-tab="audit" style="display:none">操作审计</button>
                 <button class="tab" data-tab="sim" data-sim="C6">模拟试算</button>
             </div>
             <div id="pageError" class="err" role="alert"></div>
@@ -179,7 +179,7 @@
                 </section>
             </div>
 
-            <div id="tabHistory" class="hidden">
+            <div id="tabHistory" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="rowbetween"><h2 style="margin:0">已发布版本</h2><button type="button" class="btn secondary tiny" onclick="c6HistoryTabShown()">↻ 刷新</button></div>
                     <div class="tablewrap"><table><thead><tr><th>版本</th><th>生效时间</th><th>发布时间</th><th>发布人</th><th>说明</th><th>规则数</th><th></th></tr></thead><tbody id="c6HistoryRows"></tbody></table></div>
@@ -187,7 +187,7 @@
                 </div>
             </div>
 
-            <div id="tabAudit" class="hidden">
+            <div id="tabAudit" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="rowbetween"><h2 style="margin:0">操作审计</h2><button type="button" class="btn secondary tiny" onclick="c6AuditTabShown()">↻ 刷新</button></div>
                     <div class="tablewrap"><table><thead><tr><th>时间</th><th>操作</th><th>操作人</th><th>变更前</th><th>变更后</th></tr></thead><tbody id="c6AuditRows"></tbody></table></div>

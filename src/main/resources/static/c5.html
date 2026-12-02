@@ -567,7 +567,7 @@
         <div class="content">
             <div class="toplinks"><a href="/providers.html">合作方管理</a><a href="/c3.html">C3 业务覆盖</a><a
                     href="/routing.html">全流程 Check</a></div>
-            <div class="heading"><h1>C5 起息日与速度评分</h1>
+            <div class="heading"><h1>C5 速度评分</h1>
                 <div class="muted">根据覆盖行的截单时间、工作日偏移及节假日日历计算起息日。C5
                     为打分项，0分也不会剔除候选。
                 </div>
@@ -575,9 +575,9 @@
             <div class="scorecards" id="scoreCards" aria-live="polite"></div>
             <div class="tabs">
                 <button class="tab sel" data-tab="score">速度评分规则</button>
-                <button class="tab" data-tab="history">历史版本</button>
-                <button class="tab" data-tab="audits">操作审计</button>
-                <button class="tab" data-tab="schedule">截单与工作日日历</button>
+                <button class="tab" data-tab="history" style="display:none">历史版本</button>
+                <button class="tab" data-tab="audits" style="display:none">操作审计</button>
+                <button class="tab" data-tab="schedule" style="display:none">截单与工作日日历</button>
                 <span class="muted" id="revision" style="align-self:center"></span>
             </div>
             <div id="pageError" class="err" role="alert"></div>
@@ -643,7 +643,7 @@
                     </aside>
                 </div>
             </div>
-            <div id="tabHistory" class="hidden">
+            <div id="tabHistory" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="rowbetween"><div class="ptitle" style="margin:0">当前生效的已发布版本</div><span class="muted"
                                                                                              id="scoreEffective"></span></div>
@@ -669,7 +669,7 @@
                     <div class="muted" id="scoreReplayInput" data-sim="C5"></div>
                 </div>
             </div>
-            <div id="tabAudits" class="hidden">
+            <div id="tabAudits" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="ptitle">操作审计</div>
                     <div class="tablewrap"><table>
@@ -685,7 +685,7 @@
                     </table></div>
                 </div>
             </div>
-            <div id="tabSchedule" class="hidden">
+            <div id="tabSchedule" class="hidden" style="display:none">
             <div class="c5-grid">
                 <section>
                     <div class="panel">

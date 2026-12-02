@@ -573,9 +573,9 @@
             <div class="scorecards" id="scoreCards" aria-live="polite"></div>
             <div class="tabs">
                 <button class="tab sel" data-tab="score">偏好评分规则</button>
-                <button class="tab" data-tab="history">历史版本</button>
-                <button class="tab" data-tab="audits">操作审计</button>
-                <span class="muted" id="revision" style="align-self:center"></span>
+                <button class="tab" data-tab="history" style="display:none">历史版本</button>
+                <button class="tab" data-tab="audits" style="display:none">操作审计</button>
+                <span class="muted" id="revision" style="align-self:center;display:none"></span>
             </div>
             <div id="pageError" class="err" role="alert"></div>
             <div id="tabScore">
@@ -649,7 +649,7 @@
                     </aside>
                 </div>
             </div>
-            <div id="tabHistory" class="hidden">
+            <div id="tabHistory" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="rowbetween"><div class="ptitle" style="margin:0">当前生效的已发布版本</div><span class="muted"
                                                                                              id="scoreEffective"></span></div>
@@ -675,7 +675,7 @@
                     <div class="muted" id="scoreReplayInput" data-sim="C8"></div>
                 </div>
             </div>
-            <div id="tabAudits" class="hidden">
+            <div id="tabAudits" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="ptitle">操作审计</div>
                     <div class="tablewrap"><table>
