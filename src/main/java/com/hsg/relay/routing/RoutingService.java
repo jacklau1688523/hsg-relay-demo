@@ -560,4 +560,32 @@ public class RoutingService {
             }
         }).orElseThrow(() -> new IllegalArgumentException("决策不存在"));
     }
+
+    /** Check 页面每次执行 /routing/simulate 后保存的审计记录摘要。完整请求、过程和结果仍保存在 DECISION-* 文档中。 */
+    public record CheckResultSummary(String decisionId, String decisionTime, String paymentId, String clientId,
+                                     String result, String reasonCode, String routeProvider, int candidateCount,
+                                     long configRevision) {}
+
+    public List<CheckResultSummary> checkResults(int limit) {
+        if (limit < 1 || limit > 500) throw new IllegalArgumentException("查询条数须为 1–500");
+        return docs.findByIdStartingWith("DECISION-").stream().map(document -> {
+            try {
+                var root = json.readTree(document.payload);
+                var request = root.path("request");
+                var response = root.path("response");
+                String routeProvider = response.path("route").path("providerCode").isMissingNode()
+                        ? null : response.path("route").path("providerCode").asText(null);
+                return new CheckResultSummary(document.id.substring("DECISION-".length()),
+                        root.path("decisionTime").asText(null), request.path("paymentId").asText(null),
+                        request.path("clientId").asText(null), response.path("result").asText(null),
+                        response.path("reasonCode").asText(null), routeProvider,
+                        response.path("candidates").isArray() ? response.path("candidates").size() : 0,
+                        response.path("configRevision").asLong(document.revision));
+            } catch (Exception ex) {
+                throw new IllegalStateException("Check 结果记录损坏：" + document.id, ex);
+            }
+        }).sorted(Comparator.comparing(CheckResultSummary::decisionTime,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .limit(limit).toList();
+    }
 }

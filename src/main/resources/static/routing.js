@@ -104,6 +104,87 @@ el('save').onclick = async () => {
 };
 el('reload').onclick = () => loadConfig().catch(e => el('configMessage').textContent = e.message);
 
+// ---- 批量 Check：演示环境只走选择文件的流程，不真正上传；模版 CSV 按表单字段（fieldDefs）动态生成 ----
+const batchModal = el('batchModal'), batchFile = el('batchFile'), batchDrop = el('batchDrop');
+const batchExtOk = f => /\.(csv|xlsx|xls)$/i.test(f.name);
+const fileSizeText = n => n >= 1048576 ? `${(n / 1048576).toFixed(2)} MB` : `${(n / 1024).toFixed(1)} KB`;
+
+function renderBatchFile() {
+    const f = batchFile.files[0], ok = !!f && batchExtOk(f);
+    batchDrop.classList.toggle('hasfile', ok);
+    batchDrop.classList.toggle('bad', !!f && !ok);
+    el('batchDropText').innerHTML = !f ? '点击选择文件，或将文件拖拽到此处'
+        : ok ? `<span class="ok">✓ 已选择 ${esc(f.name)}（${fileSizeText(f.size)}）</span><br><span class="muted">点击或拖拽可重新选择</span>`
+            : `<span class="bad">✕ ${esc(f.name)} · 仅支持 .csv / .xlsx / .xls</span>`;
+    el('batchError').textContent = f && !ok ? '文件格式不支持，请上传 .csv / .xlsx / .xls 文件' : '';
+    el('batchSubmit').disabled = !ok;
+}
+
+function openBatch() {
+    batchFile.value = '';
+    renderBatchFile();
+    batchModal.classList.add('show');
+    batchDrop.focus();
+}
+
+function closeBatch() {
+    batchModal.classList.remove('show');
+}
+
+el('batchOpen').onclick = openBatch;
+batchDrop.onclick = () => batchFile.click();
+batchDrop.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        batchFile.click();
+    }
+};
+batchFile.onchange = renderBatchFile;
+// 遮罩层内统一阻止浏览器默认的「拖入文件即打开」行为
+batchModal.addEventListener('dragover', e => e.preventDefault());
+batchModal.addEventListener('drop', e => e.preventDefault());
+let batchDragDepth = 0;
+batchDrop.addEventListener('dragenter', () => {
+    if (++batchDragDepth === 1) batchDrop.classList.add('drag');
+});
+batchDrop.addEventListener('dragleave', () => {
+    if (--batchDragDepth <= 0) {
+        batchDragDepth = 0;
+        batchDrop.classList.remove('drag');
+    }
+});
+batchDrop.addEventListener('drop', e => {
+    batchDragDepth = 0;
+    batchDrop.classList.remove('drag');
+    const f = e.dataTransfer.files[0];
+    if (!f) return;
+    const dt = new DataTransfer();
+    dt.items.add(f);
+    batchFile.files = dt.files;
+    renderBatchFile();
+});
+batchModal.addEventListener('click', e => {
+    if (e.target === batchModal || e.target.closest('#batchClose, #batchCancel')) closeBatch();
+});
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && batchModal.classList.contains('show')) closeBatch();
+});
+el('batchSubmit').onclick = () => {
+    const f = batchFile.files[0];
+    if (!f || !batchExtOk(f)) return;
+    closeBatch();
+    el('batchStatus').textContent = `已选择 ${f.name}（${fileSizeText(f.size)}）· 当前为演示，文件不会真正上传`;
+};
+el('batchTemplate').onclick = () => {
+    const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [fieldDefs.map(([, label]) => label), fieldDefs.map(([, , value]) => value)];
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n')], {type: 'text/csv;charset=utf-8'}));
+    a.download = 'check-template.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+};
+
 function condText(n) {
     if (!n) return '—';
     if (Array.isArray(n.children) && n.children.length) return '(' + n.children.map(condText).join(n.operator === 'OR' ? ' 或 ' : ' 且 ') + ')';

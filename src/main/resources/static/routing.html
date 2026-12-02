@@ -90,6 +90,43 @@
             margin-top: 10px
         }
 
+        .dropzone {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 120px;
+            margin-top: 12px;
+            padding: 12px;
+            border: 1.5px dashed #b7c6da;
+            border-radius: 8px;
+            background: #f8fafd;
+            color: #748298;
+            font-size: 13px;
+            text-align: center;
+            cursor: pointer
+        }
+
+        .dropzone:focus-visible {
+            outline: 2px solid #1265d7;
+            outline-offset: 2px
+        }
+
+        .dropzone.drag {
+            border-color: #1265d7;
+            background: #edf5ff
+        }
+
+        .dropzone.hasfile {
+            border-style: solid;
+            border-color: #0a8745;
+            color: #243b59
+        }
+
+        .dropzone.bad {
+            border-style: solid;
+            border-color: #c43b4c
+        }
+
         @media (max-width: 1100px) {
             .check-grid {
                 grid-template-columns:1fr
@@ -120,6 +157,7 @@
         <div class="navhead">数据中心</div>
 <div class="nav" onclick="location.href='/fields.html'">▦ &nbsp; 元数据</div>
         <div class="nav" onclick="location.href='/calendar.html'">▣ &nbsp; 日历</div>
+        <div class="nav" onclick="location.href='/check-results.html'">▧ &nbsp; Check 结果</div>
     </aside>
     <main class="main">
         <div class="top">
@@ -141,6 +179,11 @@
                             <button class="btn" id="run" type="submit" style="width:100%;margin-top:14px">▶ 执行 C1–C9
                                 Check
                             </button>
+                            <div class="actions" style="margin-top:8px">
+                                <button class="btn secondary" type="button" id="batchOpen" style="flex:1">⇪ 批量 Check</button>
+                                <button class="btn secondary" type="button" id="batchTemplate" style="flex:1">⇩ 下载 Check 模版</button>
+                            </div>
+                            <p id="batchStatus" class="muted" role="status" style="margin:8px 0 0"></p>
                         </form>
                         <p class="muted formnote">模拟时间采用香港时间；留空使用当前时间。客户分类及流转类别来自 C1
                             客户档案，董事/UBO 国籍为本地试算输入。</p>
@@ -176,6 +219,20 @@
             <div class="footer">HSG RELAY · C1–C9 全流程 Check · 演示环境</div>
         </div>
     </main>
+</div>
+<!-- 批量 Check 上传弹窗：演示环境仅展示选择文件流程，不真正上传 -->
+<div id="batchModal" class="modalback">
+    <div class="modal" style="width:min(560px,100%)" role="dialog" aria-modal="true" aria-labelledby="batchModalTitle">
+        <div class="rowbetween"><h2 id="batchModalTitle">批量 Check</h2><button type="button" class="btn secondary tiny" id="batchClose" aria-label="关闭弹窗">✕ 关闭</button></div>
+        <p class="muted">每行一笔交易，支持 .csv / .xlsx；请先「下载 Check 模版」按列填写后再上传。</p>
+        <input type="file" id="batchFile" accept=".csv,.xlsx,.xls" hidden>
+        <div class="dropzone" id="batchDrop" tabindex="0" role="button" aria-label="选择批量 Check 文件"><span id="batchDropText">点击选择文件，或将文件拖拽到此处</span></div>
+        <div id="batchError" class="err" role="alert"></div>
+        <div class="actions" style="justify-content:flex-end;margin-top:16px">
+            <button type="button" class="btn secondary" id="batchCancel">取消</button>
+            <button type="button" class="btn" id="batchSubmit" disabled>开始批量 Check</button>
+        </div>
+    </div>
 </div>
 <script src="/operator-labels.js"></script>
 <script src="/routing.js"></script>

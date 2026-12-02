@@ -34,6 +34,17 @@ public class RoutingController {
         return service.decision(id);
     }
 
+    @GetMapping("/check-results")
+    public java.util.List<RoutingService.CheckResultSummary> checkResults(
+            @RequestParam(defaultValue = "100") int limit) {
+        return service.checkResults(limit);
+    }
+
+    @GetMapping("/check-results/{id}")
+    public Object checkResult(@PathVariable String id) {
+        return service.decision(id);
+    }
+
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
     public ResponseEntity<?> error(Exception e) {
         return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));

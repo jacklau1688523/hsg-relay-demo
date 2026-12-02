@@ -76,6 +76,23 @@ class RoutingServiceTest {
     }
 
     @Test
+    void persistedDecisionIsAvailableFromCheckResultHistory() {
+        var result = run();
+        assertThat(service.checkResults(200)).anySatisfy(row -> {
+            assertThat(row.decisionId()).isEqualTo(result.decisionId());
+            assertThat(row.paymentId()).isEqualTo("TEST-1");
+            assertThat(row.clientId()).isEqualTo("C10002");
+            assertThat(row.result()).isEqualTo(result.result());
+            assertThat(row.candidateCount()).isEqualTo(result.candidates().size());
+        });
+        assertThat(service.decision(result.decisionId()).toString())
+                .contains("\"request\"")
+                .contains("\"response\"")
+                .contains("\"candidates\"")
+                .contains("\"checks\"");
+    }
+
+    @Test
     void allFiltersRunEvenAfterC1Failure() {
         var c = candidate(run(), "PROV-GD");
         assertThat(c.checks).extracting(RoutingService.Check::code).containsExactly("C1", "C2", "C3", "C4", "C6", "C10");
