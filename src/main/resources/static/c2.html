@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>HSG RELAY | C2 制裁及监管限制</title>
     <link rel="stylesheet" href="/hsg-style.css">
+    <script src="/sim-ui.js"></script>
     <style>
         /* 左侧模拟结果、右侧模拟表单（.grid）；窄屏下合成一列时表单排到最前 */
         @media (max-width: 1250px) {
@@ -248,13 +249,13 @@
                 <div class="actions" style="justify-content:flex-end;margin-top:18px"><button type="button" class="btn" onclick="c2CondSave()">保存条件配置</button></div>
             </div>
             <div class="grid">
-                <section class="panel">
+                <section class="panel" data-sim="C2">
                     <div class="ptitle">模拟结果 ⓘ</div>
                         <div id="c2SimResult" class="notice">选择合作方并填写交易字段，点击「执行 C2
                         校验」。此处展示已配置的监管规则组及全局附加条件，包括失败原因码、命中记录和监管标签检查过程。
                     </div>
                 </section>
-                <aside class="rightPanel">
+                <aside class="rightPanel" data-sim="C2">
                     <div class="panel">
                         <div class="ptitle">C2 规则模拟校验 ⓘ</div>
                         <div class="field section"><label>候选合作方 *</label><select id="c2SimProvider"

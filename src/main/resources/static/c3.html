@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>HSG RELAY | C3 业务覆盖</title>
     <link rel="stylesheet" href="/hsg-style.css">
+    <script src="/sim-ui.js"></script>
     <style>
         .c3-grid > section, .c3-grid > aside {
             min-width: 0
@@ -187,7 +188,7 @@
         <div class="content">
             <div class="toplinks"><a href="/">C1 业务准入</a><a href="/c2.html">C2 合规限制</a><a href="/routing.html">全流程
                 Check</a></div>
-            <div class="heading"><h1>C3 业务覆盖查询与模拟</h1>
+            <div class="heading"><h1>C3 业务覆盖查询<span data-sim="C3">与模拟</span></h1>
                 <div class="muted">在本页查询和维护合作方的币种、国家、地区、银行范围和扣费方式。存在一条启用覆盖行全部匹配才通过，否则返回
                     NO_REACH。
                 </div>
@@ -245,7 +246,7 @@
                         <div id="listNote" class="good" role="status"></div>
                     </div>
                 </section>
-                <aside class="rightPanel">
+                <aside class="rightPanel" data-sim="C3">
                     <div class="simgrid">
                         <div class="panel">
                             <div class="ptitle">C3 规则模拟校验 ⓘ</div>

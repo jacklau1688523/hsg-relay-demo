@@ -26,6 +26,11 @@ management:
       exposure:
         include: health,info
 hsg:
+  # 各校验页（C1–C9）的模拟 / 试算 / 回放入口：true 展示，false 隐藏。只控制页面展示，/simulate 接口本身不受影响。
+  simulation:
+    enabled: false
+    # 可选：按页单独覆盖，未写的页跟随 enabled。例如 enabled: false 且这里写 C5: true，则只有 C5 显示模拟。
+    checks: {}
   nostro:
     dispatch-enabled: true
     allow-demo-source: true # 演示环境专用；正式部署必须设为 false

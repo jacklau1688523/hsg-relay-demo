@@ -816,6 +816,8 @@ history.back()）、手机布局；与改动前逐像素比对，桌面端详情
 
 ## C7 综合成本页面
 
+**模拟入口显示开关**（2026-12-02）：各校验页（C1–C9）的模拟 / 试算 / 回放入口由 `application.yml` 的 `hsg.simulation` 控制展示。`hsg.simulation.enabled: false` 全部隐藏；`hsg.simulation.checks.C5: true` 这类按页覆盖（未写的页跟随 `enabled`）。页面通过 `GET /api/ui/simulation` 读取后隐藏带 `data-sim` 的元素（`sim-ui.js`），只影响展示，`/simulate` 等接口不变。
+
 访问 `/c7.html`，左侧导航「C7 综合成本评分」。
 
 **C7 校验开关**（2026-12-02）：页面顶部「启用 C7 校验」与其他校验项共用 `/api/check-switches/C7`。关闭后，单合作方试算不计算成本（返回说明），综合路由不计算预估成本和 C7 得分（候选 `c7Status = SKIPPED`、`c7` 汇总为空），综合评分改为 `(C5×W2 + C8×W3 + C9×W4) ÷ (W2+W3+W4)`，预估成本不再作为排序依据（排序：总分降序 → 起息日升序 → 合作方优先级 → 合作方编码）；评分审计多一项 `c7Excluded`。重新开启即恢复。C7 为打分项（BRD

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>HSG RELAY | C7 综合成本</title>
     <link rel="stylesheet" href="/hsg-style.css">
+    <script src="/sim-ui.js"></script>
     <style>
         .scorecards {
             display: grid;
@@ -327,7 +328,7 @@
                         </div>
                     </div>
                 </section>
-                <aside class="rightPanel">
+                <aside class="rightPanel" data-sim="C7">
                     <div class="panel">
                         <div class="ptitle">C7 成本预估试算</div>
                         <form id="simForm">
@@ -373,7 +374,7 @@
                 </aside>
             </div>
             <!-- ============ 综合成本评分（元数据链路）：全部结果为动态元数据字段，由字段解析器计算；不使用业务函数库与函数节点 ============ -->
-            <div id="tabScore" class="hidden" style="display:none">
+            <div id="tabScore" class="hidden" style="display:none" data-sim="C7">
                 <section>
                     <div class="panel">
                         <div class="modebar"><h2 style="margin:0">C7 综合成本评分</h2>

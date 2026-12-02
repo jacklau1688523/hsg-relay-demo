@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <script src="/sim-ui.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>HSG RELAY | C1 代理行业务准入</title>
     <style>
@@ -579,8 +580,8 @@
             <div style="font-size:12px;font-weight:400">演示环境 · HKT &nbsp; ◉ ops.demo</div>
         </div>
         <div class="content">
-            <div class="heading"><h1>C1 业务准入条件与模拟</h1>
-                <div class="muted">准入规则、客户排除、个案审批和 MTD 使用情况在合作方详情页维护；这里配置全局准入条件并模拟 C1 判定。
+            <div class="heading"><h1>C1 业务准入条件<span data-sim="C1">与模拟</span></h1>
+                <div class="muted">准入规则、客户排除、个案审批和 MTD 使用情况在合作方详情页维护；这里配置全局准入条件<span data-sim="C1">并模拟 C1 判定</span>。
                 </div>
             </div>
             <div class="panel" data-check-switch="C1"></div>
@@ -594,7 +595,7 @@
                 <details class="c1-required"><summary>准入规则校验开启时的必检清单</summary><div class="muted" style="margin-top:8px">开启合作方准入规则校验后，这些检查由执行器按命中规则执行，不随条件树节点增删。关闭开关后，规则匹配、个案审批和 MTD 校验一同跳过。</div><div id="c1RequiredList"></div></details>
                 <div class="actions" style="justify-content:flex-end;margin-top:22px"><button id="c1SaveButton" type="button" class="btn" onclick="c1SaveCondition()" disabled>保存条件配置</button></div>
             </section>
-                    <aside class="rightPanel">
+                    <aside class="rightPanel" data-sim="C1">
                         <div class="panel">
                             <div class="ptitle">C1 规则模拟校验 ⓘ</div>
                             <div class="field section"><label>客户 ID *</label><select id="simClient"></select></div>

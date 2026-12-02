@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>HSG RELAY | C5 起息日评分</title>
     <link rel="stylesheet" href="/hsg-style.css">
+    <script src="/sim-ui.js"></script>
     <style>
         .wide {
             grid-column: 1 / -1
@@ -595,13 +596,13 @@
                                                                                                        maxlength="64"
                                                                                                        autocomplete="off"></div>
                             <button type="button" class="btn secondary" id="scoreValidate">校验规则</button>
-                            <button type="button" class="btn secondary" id="scoreSimulate">模拟试算</button>
+                            <button type="button" class="btn secondary" id="scoreSimulate" data-sim="C5">模拟试算</button>
                             <button type="button" class="btn secondary" id="scoreSave">保存草稿</button>
                             <button type="button" class="btn" id="scorePublish">发布</button>
                         </div>
                         <div id="scoreCheck" role="status"></div>
                     </section>
-                    <aside class="scoreRight">
+                    <aside class="scoreRight" data-sim="C5">
                         <div class="panel">
                             <div class="ptitle">模拟试算 <span class="muted">用当前页面上的评分组逐组判断</span></div>
                             <form id="scoreSimForm">
@@ -649,7 +650,7 @@
                     <div id="scorePublished"></div>
                 </div>
                 <div class="panel">
-                    <div class="ptitle">历史版本（不可变）与回放</div>
+                    <div class="ptitle">历史版本（不可变）<span data-sim="C5">与回放</span></div>
                     <div class="tablewrap"><table>
                         <thead>
                         <tr>
@@ -658,14 +659,14 @@
                             <th>发布时间 / 发布人</th>
                             <th>评分组（按优先级）</th>
                             <th>说明</th>
-                            <th>回放</th>
+                            <th data-sim="C5">回放</th>
                         </tr>
                         </thead>
                         <tbody id="scoreHistory"></tbody>
                     </table></div>
-                    <div class="notice">回放用指定的已发布版本按试算交易重新评分，只用于核对历史结果，不改变当前生效版本，也不修改评分草稿。
+                    <div class="notice" data-sim="C5">回放用指定的已发布版本按试算交易重新评分，只用于核对历史结果，不改变当前生效版本，也不修改评分草稿。
                         回放结果显示在「速度评分规则」页签右侧的试算结果区，并标明所用版本。</div>
-                    <div class="muted" id="scoreReplayInput"></div>
+                    <div class="muted" id="scoreReplayInput" data-sim="C5"></div>
                 </div>
             </div>
             <div id="tabAudits" class="hidden">
@@ -719,7 +720,7 @@
                         </div>
                     </div>
                 </section>
-                <aside class="rightPanel">
+                <aside class="rightPanel" data-sim="C5">
                     <div class="simlayout">
                         <div class="panel">
                             <div class="ptitle">C5 起息日评分试算</div>
