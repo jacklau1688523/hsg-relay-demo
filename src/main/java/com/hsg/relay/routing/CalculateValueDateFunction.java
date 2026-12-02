@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * C5 组合计算函数 calculateValueDate：按 C3 最终选中的覆盖行（截单时间、时区、工作日偏移、节假日日历）
+ * C5 组合计算函数 calculateValueDate：按 C3 最终选中的覆盖行（截单时间、时区、工作日偏移）和系统日历
  * 算出最早可实现起息日 earliestValueDate、候选起息日 candidateValueDate、延迟工作日数 delayBusinessDays。
  * <p>日期计算只在 {@link C5Calculator} 里；本类是它在函数库里的 Handler，由 C5 评分执行器对每个候选路由调用一次，
  * 结果写入评分上下文供全部评分组使用（条件树里不重复计算、不重复查日历）。
@@ -52,7 +52,7 @@ public class CalculateValueDateFunction implements BusinessFunction {
 
     @Override
     public String dataSource() {
-        return "覆盖行配置（截单时间 / 时区 / 工作日偏移 / 节假日）";
+        return "覆盖行配置（截单时间 / 时区 / 工作日偏移）+ 系统日历";
     }
 
     @Override

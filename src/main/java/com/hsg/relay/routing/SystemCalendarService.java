@@ -27,7 +27,7 @@ public class SystemCalendarService {
     private record Payload(List<LocalDate> dates, List<String> annualDates) {}
 
     public Calendar get() {
-        return documents.findById(ID).map(this::decode).orElseGet(() -> new Calendar(0, List.of(), List.of()));
+        return documents.findById(ID).map(this::decode).orElseGet(this::legacyCalendar);
     }
 
     @Transactional
@@ -68,5 +68,23 @@ public class SystemCalendarService {
         } catch (Exception ex) {
             throw new IllegalStateException("系统日历配置损坏", ex);
         }
+    }
+
+    /** 首次迁移前把旧覆盖行里的日历取并集作为系统日历，避免迁移页面上线时已有节假日突然失效。 */
+    private Calendar legacyCalendar() {
+        TreeSet<LocalDate> dates = new TreeSet<>();
+        TreeSet<String> annual = new TreeSet<>();
+        documents.findById("CONFIG").ifPresent(config -> {
+            try {
+                var reaches = json.readTree(config.payload).path("reaches");
+                for (var reach : reaches) {
+                    for (var day : reach.path("holidays")) dates.add(LocalDate.parse(day.asText()));
+                    for (var day : reach.path("annualHolidays")) annual.add(day.asText());
+                }
+            } catch (Exception ex) {
+                throw new IllegalStateException("旧日历迁移读取失败", ex);
+            }
+        });
+        return new Calendar(0, List.copyOf(dates), List.copyOf(annual));
     }
 }

@@ -10,6 +10,8 @@ import com.hsg.relay.repo.FieldDefinitionRepository;
 import com.hsg.relay.repo.ProviderRepository;
 import com.hsg.relay.repo.RuleAuditRepository;
 import com.hsg.relay.service.ExpressionService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +21,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class C2Service {
+    private static final Logger log = LoggerFactory.getLogger(C2Service.class);
     private final RegulatoryRuleRepository regulatoryRepo;
     private final ProviderRestrictionRepository restrictionRepo;
     private final ProviderCapabilityRepository capabilityRepo;
@@ -432,8 +435,11 @@ public class C2Service {
             throw new IllegalArgumentException("有效合作方必填");
         if (normalize(req.paymentCurrency()).isEmpty() || normalize(req.beneficiaryBankCountry()).isEmpty())
             throw new IllegalArgumentException("交易币种、受益行国家必填");
-        if (!checkSwitches.enabled("C2"))
-            return new Result(true, "SKIPPED", List.of(), List.of(), List.of(), List.of(), "C2 校验开关已关闭，跳过制裁及监管限制校验");
+        if (!checkSwitches.enabled("C2")) {
+            Result skipped = new Result(true, "SKIPPED", List.of(), List.of(), List.of(), List.of(), "C2 校验开关已关闭，跳过制裁及监管限制校验");
+            if (log.isDebugEnabled()) log.debug("{}", debugDetail(req, now, skipped, List.of(), null));
+            return skipped;
+        }
         List<String> capabilities = providerCapabilities(req.providerCode());
         List<RuleHit> hits = new ArrayList<>();
         // 合作方限制（ProviderRestriction）不再参与 C2 判定：该配置已下线，库里的历史限制记录（含演示种子）一律不执行、不产生命中。
@@ -442,6 +448,9 @@ public class C2Service {
         Map<String, Object> variables = new HashMap<>();
         // 全局附加条件引用字段的取值；九个固定交易要素以模拟请求为准，不接受 variables 覆盖
         if (req.variables() != null) variables.putAll(req.variables());
+        // 候选合作方是 C2 每次判定的固有上下文。条件编辑器使用扁平字段编码 candidateProviderCode，
+        // 函数参数则使用受控路径 candidate.providerCode；两者必须从同一个 req.providerCode 填充。
+        variables.put("candidateProviderCode", req.providerCode());
         variables.put("paymentCurrency", req.paymentCurrency());
         variables.put("debitCurrency", req.debitCurrency());
         variables.put("beneficiaryBankCountry", req.beneficiaryBankCountry());
@@ -510,8 +519,49 @@ public class C2Service {
         if (configured != null && configured.conditionJson != null)
             allGroups.add(new GroupCheck(9, "GLOBAL_CONDITION", globalPassed, "C2_CONDITION_NOT_MET",
                     List.of(new LeafCheck("globalCondition", !globalPassed, globalPassed ? List.of() : List.of("C2-GLOBAL-CONDITION")))));
-        return new Result(hits.isEmpty(), hits.isEmpty() ? "PASS" : hits.get(0).reasonCode(), List.copyOf(hits),
+        Result result = new Result(hits.isEmpty(), hits.isEmpty() ? "PASS" : hits.get(0).reasonCode(), List.copyOf(hits),
                 allGroups, checks, capabilities,
                 "仅模拟 C2；不代表通过 C1、C3/C4/C6/C10。未填写的可选字段按未命中处理；全局附加条件引用的字段没有取值时，按未通过处理。");
+        if (log.isDebugEnabled()) {
+            String globalNote = null;
+            if (configured != null && configured.conditionJson != null)
+                globalNote = globalPassed ? "全局附加条件满足" : hits.stream().filter(h -> "GLOBAL_CONDITION".equals(h.restrictionType()))
+                        .map(RuleHit::detail).findFirst().orElse("C2 全局附加条件未满足");
+            log.debug("{}", debugDetail(req, now, result, checks, globalNote));
+        }
+        return result;
+    }
+
+    /**
+     * DEBUG 日志（与 C1 的「C1 模拟计算」同格式）：候选、交易要素、决策时间，逐条监管规则的触发与能力标签核对结果，
+     * 全局附加条件结论，以及最终结果。不打印董事 / UBO 国籍取值（只打印是否上送及数量）。
+     */
+    private String debugDetail(Simulation req, LocalDateTime now, Result result, List<RegulatoryCheck> checks, String globalNote) {
+        StringBuilder detail = new StringBuilder("C2 模拟计算｜候选合作方 ").append(req.providerCode())
+                .append("｜交易 ").append(req.paymentCurrency()).append('/').append(req.beneficiaryBankCountry())
+                .append("｜扣账币种 ").append(nvl(req.debitCurrency()))
+                .append("｜董事/UBO 国籍 ").append(req.directorUboNationalities() == null ? "未上送" : req.directorUboNationalities().size() + " 个")
+                .append("｜决策时间 ").append(now);
+        int i = 1;
+        for (RegulatoryCheck check : checks) {
+            detail.append("\n  [").append(check.triggered() ? (check.missingTags().isEmpty() ? "PASS" : "FAIL") : "SKIP").append("] ")
+                    .append(i++).append(". 监管规则 ").append(check.ruleId()).append("：")
+                    .append(check.triggered() ? "交易落在适用范围内，规则触发" : "交易不在适用范围内，未触发");
+            if (check.triggered()) detail.append("；").append(check.missingTags().isEmpty() ? "能力标签已具备" : "缺少能力标签 " + String.join(",", check.missingTags()));
+            if (check.expression() != null) detail.append("；表达式 ").append(check.expression());
+        }
+        if (checks.isEmpty()) detail.append("\n  [SKIP] 没有生效中的监管规则");
+        detail.append("\n  [").append(globalNote == null ? "SKIP" : globalNote.startsWith("全局附加条件满足") ? "PASS" : "FAIL").append("] ")
+                .append(i).append(". 全局附加条件：").append(globalNote == null ? "未配置" : globalNote);
+        detail.append("\n  [SKIP] ").append(i + 1).append(". 合作方限制规则：该配置已下线，不参与判定")
+                .append("\n  [PASS] ").append(i + 2).append(". C2 汇总：").append(result.passed() ? "通过" : "未通过")
+                .append("；合作方能力标签 ").append(result.providerCapabilities().isEmpty() ? "无" : String.join(",", result.providerCapabilities()))
+                .append("\n  [结果] ").append(result.passed() ? "PASS" : "FAIL").append("｜原因码 ").append(result.reasonCode())
+                .append("｜命中规则 ").append(result.hits().isEmpty() ? "—" : result.hits().stream().map(RuleHit::ruleId).collect(Collectors.joining("/")));
+        return detail.toString();
+    }
+
+    private static String nvl(String value) {
+        return value == null || value.isBlank() ? "—" : value;
     }
 }

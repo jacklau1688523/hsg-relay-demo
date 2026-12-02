@@ -220,4 +220,16 @@ class C5CalculatorTest {
         assertThat(justBefore.beforeCutoff()).isTrue();
         assertThat(justBefore.earliestValueDate()).isEqualTo("2026-11-20");
     }
+
+    @Test
+    void systemCalendarOverridesLegacyPartnerCalendar() {
+        Reach legacyPartnerCalendar = row(0, LocalDate.parse("2026-11-23"));
+
+        var result = C5Calculator.calculate(legacyPartnerCalendar,
+                ZonedDateTime.parse("2026-11-23T10:00:00+08:00"), LocalDate.parse("2026-11-23"),
+                List.of(), List.of());
+
+        assertThat(result.currentBusinessDay()).isTrue();
+        assertThat(result.earliestValueDate()).isEqualTo("2026-11-23");
+    }
 }

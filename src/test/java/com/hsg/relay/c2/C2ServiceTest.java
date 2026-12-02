@@ -22,6 +22,8 @@ class C2ServiceTest {
     C2ExpressionCompiler compiler;
     @Autowired
     ObjectMapper mapper;
+    @Autowired
+    C2ConditionConfigRepository conditionConfigs;
 
     private C2Service.Simulation request(String provider, String currency, String bankCountry, List<String> nationalities) {
         return new C2Service.Simulation(provider, currency, currency, bankCountry, bankCountry, null, "HK", "HK", null, null, nationalities);
@@ -132,6 +134,24 @@ class C2ServiceTest {
                 """);
         assertTrue(compiler.evaluate(tree, Map.of("paymentCurrency", "USD", "beneficiaryBankCountry", "HK", "purpose", "GOODS")));
         assertFalse(compiler.evaluate(tree, Map.of("paymentCurrency", "USD", "beneficiaryBankCountry", "HK", "purpose", "SALARY")));
+    }
+
+    @Test
+    @Transactional
+    void globalConditionReceivesCandidateProviderCodeFromSimulationRequest() {
+        C2ConditionConfig config = conditionConfigs.findById(1L).orElseGet(C2ConditionConfig::new);
+        config.conditionJson = """
+                {"type":"GROUP","logic":"AND","children":[
+                  {"field":"candidateProviderCode","operator":"EQ","value":"PROV-T1"},
+                  {"field":"beneficiaryAddressCountry","operator":"NE","value":"RU"}
+                ]}
+                """;
+        conditionConfigs.save(config);
+
+        C2Service.Result result = c2.simulate(request("PROV-T1", "USD", "US", List.of()));
+
+        assertTrue(result.passed(), result.toString());
+        assertEquals("PASS", result.reasonCode());
     }
 
     @Test

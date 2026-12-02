@@ -112,7 +112,7 @@ final class RegulatoryTrigger {
         if (context == null)
             return new Outcome(true, null, "附加触发条件引用了业务函数或数据解析字段，本次求值没有执行上下文，按触发处理");
         try {
-            return new Outcome(expressions.evaluate(compiled, variables, context).matched(), compiled.readable(), null);
+            return new Outcome(expressions.evaluate(compiled, variables, context, "C2 全局附加条件").matched(), compiled.readable(), null);
         } catch (RuntimeException ex) {
             String reason = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
             return new Outcome(true, null, "附加触发条件执行失败（" + reason + "），按触发处理；请核对函数参数引用的数据是否可用");
