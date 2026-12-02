@@ -30,11 +30,13 @@ class CheckSwitchIntegrationTest {
 
     @Test
     void eachSavedSwitchSkipsItsStandaloneSimulation() throws Exception {
-        for (String code : List.of("C1", "C2", "C3", "C4", "C6", "C7", "C10")) {
+        for (String code : List.of("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10")) {
             assertThat(controller.get(code).enabled()).isTrue();
             assertThat(controller.save(code, new CheckSwitchController.Input(false)).enabled()).isFalse();
             assertThat(switches.get(code).enabled()).isFalse();
         }
+        // 评分项（C5 / C7 / C8 / C9）全部关闭时综合评分没有可算的项，下面要跑路由，先恢复开启
+        for (String code : List.of("C5", "C7", "C8", "C9")) controller.save(code, new CheckSwitchController.Input(true));
         assertThat(c1.evaluate(new C1Service.Simulation("C10001", "PROV-HO", "USD", "KG", BigDecimal.TEN)).reasonCode()).isEqualTo("SKIPPED");
         assertThat(c2.simulate(new C2Service.Simulation("PROV-HO", "USD", "USD", "KG", "KG", null, "HK", "HK", null, null, List.of())).reasonCode()).isEqualTo("SKIPPED");
         assertThat(c3.simulate(new C3Matcher.Input("PROV-HO", "USD", "KG", null, "CHASUS33", "SHA")).reasonCode()).isEqualTo("SKIPPED");
@@ -85,5 +87,50 @@ class CheckSwitchIntegrationTest {
         // 重新开启后恢复
         controller.save("C7", new CheckSwitchController.Input(true));
         assertThat(routing.simulate(request).c7()).isNotNull();
+    }
+
+    /** C5 / C8 / C9 评分开关：关闭的项不评分（候选标记 SKIPPED、无分数），综合评分按其余评分项折算；C5 关闭仍计算起息日。 */
+    @Test
+    void scoringSwitchesForC5C8C9SkipThoseScoresAndFoldTheTotal() throws Exception {
+        var req = json.readTree("""
+                {"paymentId":"C589-SWITCH","clientId":"C10002","debitCurrency":"USD","paymentCurrency":"USD","amount":10000,
+                "beneficiaryBankCountry":"US","beneficiaryAddressCountry":"US","beneficiaryBankBic":"CHASUS33","chargeOption":"SHA",
+                "orderingCountry":"HK","clientCountry":"HK","directorUboNationalities":[],"paymentType":"TRADE","clientSegment":"STANDARD"}
+                """);
+        RoutingService.Request request = json.convertValue(req, RoutingService.Request.class);
+        controller.save("C3", new CheckSwitchController.Input(true));   // C5 评分依赖 C3 选中的覆盖行
+        for (String code : List.of("C8", "C9")) {
+            controller.save(code, new CheckSwitchController.Input(false));
+            RoutingService.Result after = routing.simulate(request);
+            assertThat(after.route()).as(code).isNotNull();
+            assertThat(after.candidates()).allSatisfy(c -> {
+                assertThat(score(c, code)).isNull();
+                assertThat(status(c, code)).isEqualTo("SKIPPED");
+                assertThat(c.scores).doesNotContainKey(code);
+            });
+            // 排上名的候选都有总分（按其余评分项折算）
+            assertThat(after.candidates()).filteredOn(c -> c.rank != null).allSatisfy(c -> assertThat(c.totalScore).isNotNull());
+            assertThat(after.messages()).anyMatch(m -> m.contains(code + " 评分开关已关闭"));
+            controller.save(code, new CheckSwitchController.Input(true));
+        }
+        // C5 关闭：不评分，但起息日照常计算（排序需要），候选仍参与综合评分
+        controller.save("C5", new CheckSwitchController.Input(false));
+        RoutingService.Result c5Off = routing.simulate(request);
+        assertThat(c5Off.route()).isNotNull();
+        assertThat(c5Off.candidates()).filteredOn(c -> c.passed && c.c5Status != null).allSatisfy(c -> {
+            assertThat(c.c5Status).isEqualTo("SKIPPED");
+            assertThat(c.c5Score).isNull();
+            assertThat(c.scores).doesNotContainKey("C5");
+            assertThat(c.valueDate).isNotNull();
+        });
+        controller.save("C5", new CheckSwitchController.Input(true));
+    }
+
+    private static Integer score(RoutingService.Candidate c, String code) {
+        return "C8".equals(code) ? c.c8Score : c.c9Score;
+    }
+
+    private static String status(RoutingService.Candidate c, String code) {
+        return "C8".equals(code) ? c.c8Status : c.c9Status;
     }
 }

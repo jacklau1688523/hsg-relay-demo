@@ -81,6 +81,15 @@ public class RouteRankingService {
      */
     public Outcome rank(String paymentId, String decisionId, String transactionType, String clientTier,
                         List<RoutingService.Candidate> valid, LocalDateTime decisionTime, boolean c7Enabled) {
+        return rank(paymentId, decisionId, transactionType, clientTier, valid, decisionTime, c7Enabled ? ALL_ITEMS : RouteTotalScoreCalculator.WITHOUT_COST);
+    }
+
+    public static final Set<String> ALL_ITEMS = Set.of("C5", "C7", "C8", "C9");
+
+    /** scoring：参与综合评分的评分项（评分开关关闭的项不评分，总分按其余项的权重折算）。 */
+    public Outcome rank(String paymentId, String decisionId, String transactionType, String clientTier,
+                        List<RoutingService.Candidate> valid, LocalDateTime decisionTime, Set<String> scoring) {
+        boolean c7Enabled = scoring.contains("C7");
         if (valid == null || valid.isEmpty()) return new Outcome(null, List.of());
         ScoreWeightMatcher.Match match = matcher.require(transactionType, clientTier, decisionTime);
         ScoreWeightMatcher.Weights w = match.weights();
@@ -90,7 +99,7 @@ public class RouteRankingService {
             String key = c.providerCode + "/" + c.fxVenue;
             RouteTotalScoreCalculator.Scores scores = new RouteTotalScoreCalculator.Scores(
                     c.scores.get("C7"), c.scores.get("C5"), c.scores.get("C8"), c.scores.get("C9"));
-            totals.put(c, c7Enabled ? calculator.calculateChecked(scores, w, key) : calculator.calculateWithoutCostChecked(scores, w, key));
+            totals.put(c, calculator.calculateChecked(scores, w, key, scoring));
             if ((c7Enabled && c.estimatedCostHkd == null) || c.valueDate == null)
                 throw new IllegalStateException("评分数据异常：" + key + " 缺少预估成本或候选起息日，无法参与排序");
         }
@@ -108,13 +117,13 @@ public class RouteRankingService {
             ranked.add(new Scored(c, c.rank, c.role, new RouteTotalScoreCalculator.Total(c.rawScore, c.totalScore)));
         }
         for (Scored s : ranked)
-            audit.save(new RuleAudit(AUDIT_TYPE, decisionId, "SCORE", "system", null, scoringAudit(paymentId, decisionId, transactionType, clientTier, match, s, decisionTime, c7Enabled)));
+            audit.save(new RuleAudit(AUDIT_TYPE, decisionId, "SCORE", "system", null, scoringAudit(paymentId, decisionId, transactionType, clientTier, match, s, decisionTime, c7Enabled, scoring)));
         return new Outcome(MatchInfo.of(transactionType, clientTier, match), List.copyOf(ranked));
     }
 
     /** 审计内容：权重版本、四项得分、四项权重、总分、排序依据、最终角色；不含客户敏感信息。 */
     private String scoringAudit(String paymentId, String decisionId, String transactionType, String clientTier, ScoreWeightMatcher.Match match,
-                                Scored s, LocalDateTime decisionTime, boolean c7Enabled) {
+                                Scored s, LocalDateTime decisionTime, boolean c7Enabled, Set<String> scoring) {
         RoutingService.Candidate c = s.candidate();
         ScoreWeightMatcher.Weights w = match.weights();
         Map<String, Object> row = new LinkedHashMap<>();
@@ -136,6 +145,10 @@ public class RouteRankingService {
         row.put("w3", w.preference());
         row.put("w4", w.commercial());
         row.put("c7Excluded", !c7Enabled);   // C7 校验开关关闭：C7 不参与综合评分，总分按 C5 / C8 / C9 折算
+        List<String> excluded = new ArrayList<>();
+        for (String item : ALL_ITEMS) if (!scoring.contains(item)) excluded.add(item);
+        row.put("scoringItems", new ArrayList<>(scoring));   // 参与综合评分的评分项
+        row.put("excludedItems", excluded);                  // 评分开关关闭、不参与综合评分的评分项
         row.put("totalScore", c.totalScore);
         row.put("totalScoreUnrounded", c.rawScore);
         row.put("estimatedCostHkd", c.estimatedCostHkd);

@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.util.Set;
 
 /**
  * 综合评分计算：总分 = (C7×W1 + C5×W2 + C8×W3 + C9×W4) / 100。
@@ -63,13 +64,40 @@ public class RouteTotalScoreCalculator {
      * (C5×W2 + C8×W3 + C9×W4) ÷ (W2+W3+W4)。三项权重合计为 0 时视为权重配置异常。
      */
     public Total calculateWithoutCostChecked(Scores scores, ScoreWeightMatcher.Weights weights, String candidate) {
+        return calculateChecked(scores, weights, candidate, WITHOUT_COST);
+    }
+
+    /** 四项全部参与（C7 开启时）。 */
+    public static final Set<String> WITHOUT_COST = Set.of("C5", "C8", "C9");
+
+    /**
+     * 按启用的评分项计算：总分 = Σ(启用项得分 × 权重) ÷ Σ(启用项权重)。被评分开关关闭的项不计分、不要求有分数；
+     * 启用项缺失或越界仍抛异常；启用项权重合计为 0 视为权重配置异常。
+     */
+    public Total calculateChecked(Scores scores, ScoreWeightMatcher.Weights weights, String candidate, Set<String> scoring) {
         if (scores == null) throw new IllegalStateException("评分数据异常：得分不能为空");
-        int denominator = weights == null ? 0 : weights.speed() + weights.preference() + weights.commercial();
+        if (scoring == null || scoring.isEmpty()) throw new IllegalStateException("评分数据异常：没有任何评分项参与综合评分");
+        if (scoring.size() == 4) return calculateChecked(scores, weights, candidate);
+        int denominator = 0;
+        BigDecimal weightedSum = ZERO;
+        if (scoring.contains("C7")) {
+            denominator += weights.cost();
+            weightedSum = weightedSum.add(requireScore("C7 成本", candidate, scores.c7Cost()).multiply(BigDecimal.valueOf(weights.cost()), MC));
+        }
+        if (scoring.contains("C5")) {
+            denominator += weights.speed();
+            weightedSum = weightedSum.add(requireScore("C5 速度", candidate, scores.c5Speed()).multiply(BigDecimal.valueOf(weights.speed()), MC));
+        }
+        if (scoring.contains("C8")) {
+            denominator += weights.preference();
+            weightedSum = weightedSum.add(requireScore("C8 偏好", candidate, scores.c8Preference()).multiply(BigDecimal.valueOf(weights.preference()), MC));
+        }
+        if (scoring.contains("C9")) {
+            denominator += weights.commercial();
+            weightedSum = weightedSum.add(requireScore("C9 商业履约", candidate, scores.c9Commercial()).multiply(BigDecimal.valueOf(weights.commercial()), MC));
+        }
         if (denominator <= 0)
-            throw new IllegalStateException("评分权重配置异常：C7 已关闭，但 C5 / C8 / C9 权重合计为 0（" + weights + "），无法计算综合评分");
-        BigDecimal weightedSum = requireScore("C5 速度", candidate, scores.c5Speed()).multiply(BigDecimal.valueOf(weights.speed()), MC)
-                .add(requireScore("C8 偏好", candidate, scores.c8Preference()).multiply(BigDecimal.valueOf(weights.preference()), MC))
-                .add(requireScore("C9 商业履约", candidate, scores.c9Commercial()).multiply(BigDecimal.valueOf(weights.commercial()), MC));
+            throw new IllegalStateException("评分权重配置异常：启用的评分项（" + scoring + "）权重合计为 0（" + weights + "），无法计算综合评分");
         BigDecimal unrounded = weightedSum.divide(BigDecimal.valueOf(denominator), MC);
         return new Total(unrounded, round2(unrounded));
     }

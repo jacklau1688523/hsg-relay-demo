@@ -356,6 +356,8 @@ public class RoutingService {
         var c6Version = checkSwitches.enabled("C6") ? c6Rules.effectiveAt(now.toLocalDateTime()) : null;
         var c9Rule = scoreRules.effectiveAt(C9ScoreService.RULE_CODE, now.toLocalDateTime());
         Map<String, ScoreResult> c9Cache = new HashMap<>();   // 同一合作方多个候选（换汇渠道）共用一次解析与评分
+        // 评分开关（C5 速度 / C7 成本 / C8 偏好 / C9 履约）：关闭的项不评分（候选标记 SKIPPED），综合评分按其余项的权重折算（见 RouteRankingService）
+        boolean c5Enabled = checkSwitches.enabled("C5"), c8Enabled = checkSwitches.enabled("C8"), c9Enabled = checkSwitches.enabled("C9");
         List<Candidate> all = new ArrayList<>();
         var txn = new C8Calculator.Txn(r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment());
         // includeProviders 有值时只校验这些合作方（不论是否上线），其他合作方一律忽略；为空时按正式口径只看 LIVE
@@ -418,9 +420,12 @@ public class RoutingService {
                 c.passed = only(c).isEmpty();
                 if (reach != null) {
                     // C3 最终选中的覆盖行原样交给 C5 评分执行器：先算起息日（每个候选一次），再按已发布的评分规则取分
+                    // C5 评分开关关闭：只算起息日（排序和路由结果仍需要），不取分
                     var c5Outcome = c5Scoring.evaluate(ReachMatch.of(c3Row, c3Conditions.get().versionNo, cv.revision()), p.code, r.clientId(),
-                            r.paymentCurrency(), r.requestedValueDate(), now.toLocalDateTime());
-                    var c5Score = c5Outcome.score();
+                            r.paymentCurrency(), r.requestedValueDate(), now.toLocalDateTime(),
+                            c5Enabled ? scoreRules.effectiveAt(C5ScoreService.RULE_CODE, now.toLocalDateTime()) : null);
+                    var c5Score = c5Enabled ? c5Outcome.score()
+                            : skipped(C5ScoreService.RULE_CODE, "C5 评分开关已关闭：只计算起息日，不评分");
                     c.c5 = c5Outcome.calculation();
                     c.valueDate = c.c5 == null ? null : c.c5.candidateValueDate();
                     c.matchedReachRowId = c3Row.index();
@@ -434,7 +439,8 @@ public class RoutingService {
                     if (c5Outcome.scored()) c.scores.put("C5", n(c5Score.score()));
                 }
                 // C8 偏好评分：取决策时间生效的已发布 C8 评分规则（SUM_MATCH），旧的合作方偏好配置不再参与（启动时已迁移为评分组）
-                var c8Score = c8Scoring.evaluate(p.code, r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment(), now.toLocalDateTime());
+                var c8Score = c8Enabled ? c8Scoring.evaluate(p.code, r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment(), now.toLocalDateTime())
+                        : skipped(C8ScoreService.RULE_CODE, "C8 评分开关已关闭：不评分");
                 c.c8Status = c8Score.status();
                 c.c8Score = c8Score.score();
                 c.c8RuleVersion = c8Score.ruleVersion();
@@ -445,7 +451,8 @@ public class RoutingService {
                 else if ("NOT_PUBLISHED".equals(c8Score.status()) && cfg.preferences().isEmpty()) c.scores.put("C8", n(0));
                 else if ("NOT_PUBLISHED".equals(c8Score.status())) c.scores.put("C8", n(C8Calculator.scoreFor(cfg.preferences(), p.code, txn)));
                 // C9 履约评分：目标来自商业协议，MTD 来自决策台账；分数只来自已发布的 C9 评分规则（FIRST_MATCH），元数据出错记 ERROR 不给分
-                var c9Score = c9Cache.computeIfAbsent(p.code, code -> c9Scoring.evaluate(cfg, code, now, c9Stats, c9Rule));
+                var c9Score = c9Enabled ? c9Cache.computeIfAbsent(p.code, code -> c9Scoring.evaluate(cfg, code, now, c9Stats, c9Rule))
+                        : skipped(C9ScoreService.RULE_CODE, "C9 评分开关已关闭：不评分");
                 c.c9Status = c9Score.status();
                 c.c9Score = c9Score.score();
                 c.c9ScoreGroup = c9Score.matchedGroupCode();
@@ -460,11 +467,21 @@ public class RoutingService {
             }
         }
         // 通过全部过滤但 C5 评分不可计算的候选：保留在 candidates 里（passed = true），不参与加权排序，并在结果消息里逐个说明——这不是 C5 剔除
-        List<Candidate> unscored = all.stream().filter(c -> c.passed && c.c5Score == null).toList();
+        List<Candidate> unscored = all.stream().filter(c -> c.passed && (c5Enabled ? c.c5Score == null : c.valueDate == null)).toList();
         List<String> messages = new ArrayList<>(List.of("模拟结果不占用资金或限额；客户分类与流转类别读取本地客户档案；国籍、余额、汇率及累计量为演示输入。"));
         for (Candidate c : unscored)
-            messages.add(c.providerCode + "：C5 评分不可计算（" + c.c5Status + " — " + c.c5Message + "），保留在候选清单但不参与排序；这不是 C5 剔除候选");
-        List<Candidate> valid = new ArrayList<>(all.stream().filter(c -> c.passed && c.c5Score != null).toList());
+            messages.add(c.providerCode + (c5Enabled
+                    ? "：C5 评分不可计算（" + c.c5Status + " — " + c.c5Message + "），保留在候选清单但不参与排序；这不是 C5 剔除候选"
+                    : "：没有可计算的起息日（C3 未选中覆盖行），保留在候选清单但不参与排序；这不是 C5 剔除候选"));
+        // 评分开关关闭的项不参与综合评分：总分按其余评分项的权重折算（Σ 得分×权重 ÷ Σ 权重，见 RouteTotalScoreCalculator）
+        Set<String> scoring = new LinkedHashSet<>();
+        for (String item : RouteRankingService.ALL_ITEMS) if (checkSwitches.enabled(item)) scoring.add(item);
+        if (scoring.isEmpty()) throw new IllegalStateException("评分开关配置异常：C5 / C7 / C8 / C9 全部关闭，没有评分项可以计算综合评分");
+        if (!c5Enabled) messages.add("C5 评分开关已关闭：本次决策只计算起息日、不计算 C5 得分，综合评分不含 C5（W2）。");
+        if (!c8Enabled) messages.add("C8 评分开关已关闭：本次决策不计算 C8 得分，综合评分不含 C8（W3）。");
+        if (!c9Enabled) messages.add("C9 评分开关已关闭：本次决策不计算 C9 得分，综合评分不含 C9（W4）。");
+        // C5 评分开关关闭时候选没有 C5 分数，但有起息日照常参与排序
+        List<Candidate> valid = new ArrayList<>(all.stream().filter(c -> c.passed && (c5Enabled ? c.c5Score != null : c.valueDate != null)).toList());
         // C7 综合成本评分：硬过滤已全部结束，由 C7 执行器按三阶段调度元数据解析器（成本 → 最低成本聚合 → 得分）。
         // 相对成本只以通过全部硬过滤的合格候选为基准；被剔除的候选只有参考成本，不参与聚合、不评分。
         // C7 不过滤候选，但合格候选的成本计算失败（缺手续费配置、缺汇率等）按执行异常上报，不按 0 成本 / 0 分处理。
@@ -499,13 +516,17 @@ public class RoutingService {
         }
         // 综合评分与排序：按交易类型 + 客户层级从全局权重配置匹配一套权重（P1 → P2 → P3），全部候选用同一个版本计算、按多级条件排序；
         // 没有合格候选时不匹配权重，保持下面的 REFER 原因码不变；没有生效的权重配置或评分数据异常时抛出异常（不默认 0 权重、不按 0 分）
-        var outcome = ranking.rank(r.paymentId(), id, r.paymentType(), r.clientSegment(), valid, now.toLocalDateTime(), c7Enabled);
+        var outcome = ranking.rank(r.paymentId(), id, r.paymentType(), r.clientSegment(), valid, now.toLocalDateTime(), scoring);
         // 排名 1 → Primary，2 → Alternate 1，3 → Alternate 2；不足三个有多少取多少
         List<Candidate> ordered = outcome.ranked().stream().map(RouteRankingService.Scored::candidate).toList();
-        if (!ordered.isEmpty())
-            messages.add("综合评分使用权重 " + RouteRankingService.describe(outcome.match()) + (c7Enabled
-                    ? "；排序：总分降序 → 预估成本 HKD 升序 → 起息日升序 → 合作方优先级 → 合作方编码。"
-                    : "（C7 已关闭，按 C5 / C8 / C9 三项折算）；排序：总分降序 → 起息日升序 → 合作方优先级 → 合作方编码。"));
+        if (!ordered.isEmpty()) {
+            List<String> off = new ArrayList<>();
+            for (String item : RouteRankingService.ALL_ITEMS) if (!scoring.contains(item)) off.add(item);
+            messages.add("综合评分使用权重 " + RouteRankingService.describe(outcome.match())
+                    + (off.isEmpty() ? "" : "（" + String.join(" / ", off) + " 评分开关已关闭，按其余评分项折算）")
+                    + (c7Enabled ? "；排序：总分降序 → 预估成本 HKD 升序 → 起息日升序 → 合作方优先级 → 合作方编码。"
+                    : "；排序：总分降序 → 起息日升序 → 合作方优先级 → 合作方编码。"));
+        }
         String reason = null;
         if (ordered.isEmpty()) {
             if (fx && all.isEmpty()) reason = "NO_FX_VENUE";
@@ -523,6 +544,11 @@ public class RoutingService {
         }
         ZonedDateTime next = "FX_WINDOW_CLOSED".equals(reason) ? all.stream().filter(c -> only(c).equals(List.of("C10"))).map(c -> c.nextFxWindow).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null) : null;
         return new Result(id, r.paymentId(), ordered.isEmpty() ? "REFER" : "ROUTE", reason, ordered.isEmpty() ? null : ordered.get(0), ordered.stream().skip(1).limit(2).toList(), all, next, cv.revision(), true, true, messages, outcome.match(), usd, c7);
+    }
+
+    /** 评分开关关闭时的评分结果：状态 SKIPPED、无分数、无版本。 */
+    private static ScoreResult skipped(String ruleCode, String message) {
+        return new ScoreResult(ruleCode, "SKIPPED", null, null, null, List.of(), message, Map.of());
     }
 
     public Object decision(String id) {

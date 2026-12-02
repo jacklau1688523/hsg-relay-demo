@@ -9,7 +9,9 @@ import java.util.Set;
 
 @Service
 public class CheckSwitchService {
-    private static final Set<String> CODES = Set.of("C1", "C2", "C3", "C4", "C6", "C7", "C10");
+    private static final Set<String> CODES = Set.of("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10");
+    /** 打分项（开关只控制是否评分，不过滤候选）：C5 速度、C7 成本、C8 偏好、C9 履约。 */
+    public static final Set<String> SCORING = Set.of("C5", "C7", "C8", "C9");
     private final CheckSwitchRepository repository;
 
     public CheckSwitchService(CheckSwitchRepository repository) {

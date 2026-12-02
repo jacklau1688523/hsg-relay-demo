@@ -91,4 +91,27 @@ class RouteTotalScoreCalculatorTest {
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("合计不等于 100");
         assertThatThrownBy(() -> calculator.calculate(scores("90", 100, 80, 50), null)).isInstanceOf(IllegalStateException.class);
     }
+
+    /** 评分开关：关闭的项不计分、不要求有分数；总分 = Σ(启用项得分×权重) ÷ Σ(启用项权重)，C7 仍参与。 */
+    @Test
+    void disabledScoringItemsAreFoldedIntoTheRemainingWeights() {
+        var s = scores("100", 100, 0, 100);
+        // C8 关闭：(100×40 + 100×30 + 100×10) ÷ 80 = 100
+        assertThat(calculator.calculateChecked(s, TRADE, "PROV-A", java.util.Set.of("C5", "C7", "C9")).rounded()).isEqualByComparingTo("100.00");
+        // C9 关闭：(100×40 + 100×30 + 0×20) ÷ 90 = 77.78
+        assertThat(calculator.calculateChecked(s, TRADE, "PROV-A", java.util.Set.of("C5", "C7", "C8")).rounded()).isEqualByComparingTo("77.78");
+        // C5 关闭：(100×40 + 0×20 + 100×10) ÷ 70 = 71.43
+        assertThat(calculator.calculateChecked(s, TRADE, "PROV-A", java.util.Set.of("C7", "C8", "C9")).rounded()).isEqualByComparingTo("71.43");
+        // 与 C7 关闭的旧口径一致，且等于四项全开
+        assertThat(calculator.calculateChecked(s, TRADE, "PROV-A", java.util.Set.of("C5", "C8", "C9")).rounded())
+                .isEqualByComparingTo(calculator.calculateWithoutCostChecked(s, TRADE, "PROV-A").rounded());
+        assertThat(calculator.calculateChecked(s, TRADE, "PROV-A", java.util.Set.of("C5", "C7", "C8", "C9")).rounded()).isEqualByComparingTo("80.00");
+        // 关闭项的分数缺失不报错：(100×40 + 10×10) ÷ 50 = 82；启用项缺失仍报错
+        assertThat(calculator.calculateChecked(new RouteTotalScoreCalculator.Scores(new BigDecimal("100"), null, null, BigDecimal.TEN), TRADE, "PROV-A", java.util.Set.of("C7", "C9")).rounded())
+                .isEqualByComparingTo("82.00");
+        assertThatThrownBy(() -> calculator.calculateChecked(new RouteTotalScoreCalculator.Scores(null, BigDecimal.TEN, BigDecimal.TEN, BigDecimal.TEN), TRADE, "PROV-A", java.util.Set.of("C5", "C7")))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("缺少 C7 成本");
+        // 没有任何评分项参与 → 异常
+        assertThatThrownBy(() -> calculator.calculateChecked(s, TRADE, "PROV-A", java.util.Set.of())).isInstanceOf(IllegalStateException.class);
+    }
 }
