@@ -2,6 +2,7 @@ package com.hsg.relay.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hsg.relay.c2.C2FieldCatalog;
+import com.hsg.relay.domain.FieldDefinition;
 import com.hsg.relay.c2.C2ConditionConfig;
 import com.hsg.relay.c2.C2ConditionConfigRepository;
 import com.hsg.relay.repo.FieldDefinitionRepository;
@@ -99,5 +100,57 @@ class FieldMetadataControllerTest {
         assertFalse(expressions.preview(new ExpressionService.Preview(score, Map.of("testRiskScore", ""), "C1")).matched());
         var badScore = assertThrows(IllegalArgumentException.class, () -> expressions.preview(new ExpressionService.Preview(score, Map.of("testRiskScore", "abc"), "C1")));
         assertEquals("字段 testRiskScore 的取值不是有效数字：abc", badScore.getMessage());
+    }
+
+    /** 字段说明：新增 / 修改时填写，最多 500 位；请求没带说明的旧调用方保持已有的；系统登记的说明（函数绑定 / 数据解析字段）不可被覆盖。 */
+    @Test
+    void descriptionIsSavedOnCreateAndUpdate() {
+        controller.create(new FieldMetadataController.Input("testDescField", "带说明的字段", "STRING", "EQ,NE", "C1", "", true,
+                null, null, null, null, null, null, null, null, "受益人所在国家，ISO 3166-1 两位代码"));
+        assertEquals("受益人所在国家，ISO 3166-1 两位代码", repository.findById("testDescField").orElseThrow().description);
+        controller.update("testDescField", new FieldMetadataController.Input("testDescField", "带说明的字段", "STRING", "EQ,NE", "C1", "", true,
+                null, null, null, null, null, null, null, null, " 改过的说明 "));
+        assertEquals("改过的说明", repository.findById("testDescField").orElseThrow().description);
+        // 旧调用方（不带说明）：保持已有的
+        controller.update("testDescField", new FieldMetadataController.Input("testDescField", "带说明的字段", "STRING", "EQ,NE", "C1", "", true));
+        assertEquals("改过的说明", repository.findById("testDescField").orElseThrow().description);
+        // 清空
+        controller.update("testDescField", new FieldMetadataController.Input("testDescField", "带说明的字段", "STRING", "EQ,NE", "C1", "", true,
+                null, null, null, null, null, null, null, null, ""));
+        assertNull(repository.findById("testDescField").orElseThrow().description);
+        var tooLong = assertThrows(IllegalArgumentException.class, () -> controller.create(new FieldMetadataController.Input(
+                "testDescLong", "说明过长", "STRING", "EQ", "C1", "", true, null, null, null, null, null, null, null, null, "x".repeat(501))));
+        assertEquals("字段说明最多500位", tooLong.getMessage());
+        // 系统登记的字段：页面提交的说明不覆盖
+        FieldDefinition seeded = repository.findById("clientExcluded").orElse(null);
+        if (seeded == null || seeded.description == null) return;
+        controller.update(seeded.fieldCode, new FieldMetadataController.Input(seeded.fieldCode, seeded.fieldName, seeded.dataType, seeded.allowedOperators,
+                seeded.allowedRules, seeded.valueOptions, seeded.enabled, seeded.valueSource, seeded.functionCode, null, seeded.resolverCode,
+                seeded.elementType, seeded.executionScope, seeded.cachePolicy, seeded.elementSchema, "想覆盖系统说明"));
+        assertEquals(seeded.description, repository.findById(seeded.fieldCode).orElseThrow().description);
+    }
+
+
+    /** 「不属于 NOT_IN」：文本 / 枚举字段的 IN 取反；库里已有允许 IN 的字段启动时补上 NOT_IN，重复启动不重复追加。 */
+    @Test
+    void notInIsTheNegationOfInAndIsAddedToExistingFields() {
+        controller.create(new FieldMetadataController.Input("testNotIn", "不属于测试", "ENUM", "EQ,NE,IN,NOT_IN", "C2", "A,B,C", true));
+        var in = new ExpressionService.Node("AND", List.of(new ExpressionService.Node(null, null, "testNotIn", "IN", "A,B")), null, null, null);
+        var notIn = new ExpressionService.Node("AND", List.of(new ExpressionService.Node(null, null, "testNotIn", "NOT_IN", "A,B")), null, null, null);
+        assertTrue(expressions.preview(new ExpressionService.Preview(in, Map.of("testNotIn", "A"), "C2")).matched());
+        assertFalse(expressions.preview(new ExpressionService.Preview(notIn, Map.of("testNotIn", "A"), "C2")).matched());
+        assertTrue(expressions.preview(new ExpressionService.Preview(notIn, Map.of("testNotIn", "C"), "C2")).matched());
+        String compiled = expressions.compile(notIn, "C2");
+        assertEquals("((!((testNotIn == 'A' || token_in(testNotIn, 'A')) || (testNotIn == 'B' || token_in(testNotIn, 'B')))))", compiled);
+        // 可选值校验与 IN 一致
+        assertThrows(IllegalArgumentException.class, () -> expressions.compile(
+                new ExpressionService.Node("AND", List.of(new ExpressionService.Node(null, null, "testNotIn", "NOT_IN", "A,Z")), null, null, null), "C2"));
+        assertThrows(IllegalArgumentException.class, () -> controller.create(
+                new FieldMetadataController.Input("testNotInBool", "布尔不支持", "BOOLEAN", "EQ,NOT_IN", "C2", "", true)));
+        // 升级：演示字段 paymentCurrency（ENUM，原 EQ,NE,IN）启动后带 NOT_IN，且只出现一次
+        String operators = repository.findById("paymentCurrency").orElseThrow().allowedOperators;
+        assertTrue(operators.contains("NOT_IN"), operators);
+        assertEquals(1, operators.split("NOT_IN", -1).length - 1);
+        assertEquals("EQ,NE,IN,NOT_IN", operators);
     }
 }

@@ -70,16 +70,24 @@ public class FieldMetadataController {
                         String allowedRules, String valueOptions, boolean enabled,
                         String valueSource, String functionCode, JsonNode argumentBindings,
                         String resolverCode, String elementType, String executionScope, String cachePolicy,
-                         String elementSchema) {
+                         String elementSchema, String description) {
         @JsonCreator
         public Input {
+        }
+
+        /** 旧版十五参构造（不带说明）：已有调用方和测试继续使用。 */
+        public Input(String fieldCode, String fieldName, String dataType, String allowedOperators, String allowedRules, String valueOptions, boolean enabled,
+                     String valueSource, String functionCode, JsonNode argumentBindings,
+                     String resolverCode, String elementType, String executionScope, String cachePolicy, String elementSchema) {
+            this(fieldCode, fieldName, dataType, allowedOperators, allowedRules, valueOptions, enabled, valueSource, functionCode, argumentBindings,
+                    resolverCode, elementType, executionScope, cachePolicy, elementSchema, null);
         }
 
         /** 旧版十参构造（取值来源为请求输入或函数计算），已有调用方和测试继续使用。 */
         public Input(String fieldCode, String fieldName, String dataType, String allowedOperators, String allowedRules, String valueOptions, boolean enabled,
                      String valueSource, String functionCode, JsonNode argumentBindings) {
             this(fieldCode, fieldName, dataType, allowedOperators, allowedRules, valueOptions, enabled, valueSource, functionCode, argumentBindings,
-                    null, null, null, null, null);
+                    null, null, null, null, null, null);
         }
 
         /** 旧版十四参构造（不带元素结构），已有调用方和测试继续使用。 */
@@ -87,12 +95,12 @@ public class FieldMetadataController {
                      String valueSource, String functionCode, JsonNode argumentBindings,
                      String resolverCode, String elementType, String executionScope, String cachePolicy) {
             this(fieldCode, fieldName, dataType, allowedOperators, allowedRules, valueOptions, enabled, valueSource, functionCode, argumentBindings,
-                    resolverCode, elementType, executionScope, cachePolicy, null);
+                    resolverCode, elementType, executionScope, cachePolicy, null, null);
         }
 
         /** 旧版七参构造（取值来源为请求输入），已有调用方和测试继续使用。 */
         public Input(String fieldCode, String fieldName, String dataType, String allowedOperators, String allowedRules, String valueOptions, boolean enabled) {
-            this(fieldCode, fieldName, dataType, allowedOperators, allowedRules, valueOptions, enabled, null, null, null, null, null, null, null, null);
+            this(fieldCode, fieldName, dataType, allowedOperators, allowedRules, valueOptions, enabled, null, null, null, null, null, null, null, null, null);
         }
     }
 
@@ -139,6 +147,7 @@ public class FieldMetadataController {
         old.executionScope = value.executionScope;
         old.cachePolicy = value.cachePolicy;
         old.enabled = value.enabled;
+        old.description = value.description;
         FieldDefinition saved = fields.save(old);
         writeAudit(code, "UPDATE", before, saved);
         return saved;
@@ -208,7 +217,7 @@ public class FieldMetadataController {
         boolean stringCollection = FieldValueService.STRING_SET.equals(type) || RuleList.STRING_LIST.equals(type);
         boolean argumentOnly = FunctionTypes.isCollection(type) && !stringCollection || FunctionTypes.MAP.equals(type) || FunctionTypes.OBJECT.equals(type);
         List<String> allowed = argumentOnly ? List.of() : List.of("DECIMAL", "INTEGER", "DATE").contains(type) ? List.of("EQ", "NE", "GT", "GTE", "LT", "LTE") :
-                "BOOLEAN".equals(type) ? List.of("EQ", "NE") : stringCollection ? List.of("CONTAINS", "NOT_CONTAINS") : List.of("EQ", "NE", "IN");
+                "BOOLEAN".equals(type) ? List.of("EQ", "NE") : stringCollection ? List.of("CONTAINS", "NOT_CONTAINS") : List.of("EQ", "NE", "IN", "NOT_IN");
         if (argumentOnly ? !operators.isEmpty() : operators.isEmpty() || !allowed.containsAll(operators))
             throw new IllegalArgumentException(argumentOnly ? "类型 " + type + " 的字段只能作为函数的参数，不能直接作为条件字段比较，运算符须留空"
                     : "运算符与数据类型不匹配");
@@ -263,6 +272,13 @@ public class FieldMetadataController {
             field.elementSchema = retained && elementSchema.isEmpty() ? existing.elementSchema : elementSchema;
         } else if (argumentOnly)
             throw new IllegalArgumentException("类型 " + type + " 的字段只能由字段解析器取数，请把取值来源设为数据解析（DATA_RESOLVER）并选择字段解析器");
+        // 字段说明：运营填写的含义描述（请求没带时保持已有的）；系统登记的函数绑定 / 数据解析字段的说明由系统维护，不在这里改
+        String description = trim(input.description());
+        if (description.length() > 500) throw new IllegalArgumentException("字段说明最多500位");
+        // 系统登记的说明（启动时补种的函数绑定 / 数据解析字段）不可被页面覆盖；请求没带说明的旧调用方保持已有的
+        boolean systemManaged = existing != null && existing.description != null
+                && (FunctionMetadataService.SOURCE_DATA.equals(existing.valueSource) || FunctionMetadataService.SOURCE_FUNCTION.equals(existing.valueSource));
+        field.description = input.description() == null || systemManaged ? existing == null ? null : existing.description : description.isEmpty() ? null : description;
         return field;
     }
 

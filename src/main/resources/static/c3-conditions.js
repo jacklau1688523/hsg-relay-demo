@@ -19,14 +19,14 @@ function c3CondRemove(path){const parts=path.split('.'),index=Number(parts.pop()
 function c3CondAdd(path,kind){const group=c3CondNode(path);if(group.children.length>=20){alert('每组最多20项');return;}if(kind==='group'&&path.split('.').filter(Boolean).length>=5){alert('最多6层条件组');return;}group.children.push(kind==='group'?{logic:'OR',children:[c3CondDefaultLeaf()]}:c3CondDefaultLeaf());c3CondRenderTree();}
 // c3CondShown：上一次重绘时展示给操作员的提示（字段被停用 / 条件值失效），用于判断改值后是否需要重绘
 let c3CondNotices=[],c3CondShown=[];
-function c3CondHasOptions(node){const f=c3CondAvailableFields().find(x=>x.fieldCode===node.field);return node.operator!=='IN'&&(f?.dataType==='BOOLEAN'||c3CondSplit(f?.valueOptions).length>0);}
+function c3CondHasOptions(node){const f=c3CondAvailableFields().find(x=>x.fieldCode===node.field);return !['IN','NOT_IN'].includes(node.operator)&&(f?.dataType==='BOOLEAN'||c3CondSplit(f?.valueOptions).length>0);}
 function c3CondChange(path,key,value){const node=c3CondNode(path);node[key]=value;if(key==='field'){const f=c3CondAvailableFields().find(x=>x.fieldCode===value);node.operator=c3CondSplit(f?.allowedOperators)[0]||'EQ';node.value=c3CondDefaultValue(f);}if(key==='field'||key==='operator'||key==='logic'||(key==='value'&&c3CondShown.length&&c3CondHasOptions(node)))c3CondRenderTree();}
 function c3CondRenderLeaf(node,path){
  const fields=c3CondAvailableFields(),f=fields.find(x=>x.fieldCode===node.field)||fields[0];if(!f)return '<div class="err">请先在元数据中心启用 C3 字段</div>';
  // 已保存条件引用的字段在元数据中心停用或不再适用 C3 时，换成当前首个可用字段，并在表达式区提示
  if(!fields.some(x=>x.fieldCode===node.field)){c3CondNotices.push(`字段 ${node.field||'（空）'} 已在元数据中心停用或不再适用 C3，对应条件已换成当前可用字段，请核对后再保存`);node.field=f.fieldCode;node.operator=c3CondSplit(f.allowedOperators)[0];node.value=c3CondDefaultValue(f);}
  const ops=c3CondSplit(f.allowedOperators);if(!ops.includes(node.operator))node.operator=ops[0];
- const values=node.operator!=='IN'?(f.dataType==='BOOLEAN'?['true','false']:c3CondSplit(f.valueOptions)):[];
+ const values=!['IN','NOT_IN'].includes(node.operator)?(f.dataType==='BOOLEAN'?['true','false']:c3CondSplit(f.valueOptions)):[];
  // 还没有取值时（例如刚从 IN 的文本框切到 EQ）取第一个可选值，与下拉实际显示的保持一致
  if(values.length&&!String(node.value??'').trim())node.value=values[0];
  const current=String(node.value??'');

@@ -14,8 +14,8 @@ const withRetainedC10 = (selected, before) => before.includes('C10') && !selecte
 // 比较运算符的显示文案统一取自 operator-labels.js（字段清单、允许运算符勾选和条件编辑器共用；保存的仍是枚举编码）
 const opNames = OPERATOR_LABELS;
 const allowedByType = {
-    STRING: ['EQ', 'NE', 'IN'],
-    ENUM: ['EQ', 'NE', 'IN'],
+    STRING: ['EQ', 'NE', 'IN', 'NOT_IN'],
+    ENUM: ['EQ', 'NE', 'IN', 'NOT_IN'],
     DECIMAL: ['EQ', 'NE', 'GT', 'GTE', 'LT', 'LTE'],
     INTEGER: ['EQ', 'NE', 'GT', 'GTE', 'LT', 'LTE'],
     BOOLEAN: ['EQ', 'NE'],
@@ -80,7 +80,7 @@ function renderCatalog() {
     const query = $('fieldSearch').value.trim().toLowerCase(), rule = $('ruleFilter').value,
         status = $('statusFilter').value;
     const shown = fields.filter(f => (!rule || split(f.allowedRules).includes(rule)) && (!status || (status === 'on') === f.enabled) && (!query || [f.fieldName, f.fieldCode, f.dataType, f.valueOptions, f.functionCode].join(' ').toLowerCase().includes(query)));
-    $('fieldRows').innerHTML = shown.map(f => `<tr><td><strong>${esc(f.fieldName)}</strong><br><span class="meta-code mono">${esc(f.fieldCode)}</span></td><td><span class="meta-tag">${esc(f.dataType)}</span></td><td><div class="meta-tags">${shownRules(split(f.allowedRules)).map(r => `<span class="meta-tag">${esc(r)}</span>`).join('')}</div></td><td>${split(f.allowedOperators).map(op => esc(operatorLabel(op))).join(' · ')}</td><td>${sourceCell(f)}</td><td class="mono">${esc(f.valueOptions || '—')}</td><td>${f.enabled ? '<span class="pass badge">启用</span>' : '<span class="pending badge">停用</span>'}</td><td><div class="actions"><button type="button" class="btn secondary tiny" data-edit="${esc(f.fieldCode)}">编辑</button><button type="button" class="btn secondary tiny" data-toggle="${esc(f.fieldCode)}">${f.enabled ? '停用' : '启用'}</button><button type="button" class="btn secondary tiny" data-delete="${esc(f.fieldCode)}">删除</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="meta-empty">没有匹配的字段</td></tr>';
+    $('fieldRows').innerHTML = shown.map(f => `<tr><td><strong>${esc(f.fieldName)}</strong>${f.description ? `<div class="muted" style="margin-top:2px;max-width:260px;white-space:normal">${esc(f.description)}</div>` : ''}<br><span class="meta-code mono">${esc(f.fieldCode)}</span></td><td><span class="meta-tag">${esc(f.dataType)}</span></td><td><div class="meta-tags">${shownRules(split(f.allowedRules)).map(r => `<span class="meta-tag">${esc(r)}</span>`).join('')}</div></td><td>${split(f.allowedOperators).map(op => esc(operatorLabel(op))).join(' · ')}</td><td>${sourceCell(f)}</td><td class="mono">${esc(f.valueOptions || '—')}</td><td>${f.enabled ? '<span class="pass badge">启用</span>' : '<span class="pending badge">停用</span>'}</td><td><div class="actions"><button type="button" class="btn secondary tiny" data-edit="${esc(f.fieldCode)}">编辑</button><button type="button" class="btn secondary tiny" data-toggle="${esc(f.fieldCode)}">${f.enabled ? '停用' : '启用'}</button><button type="button" class="btn secondary tiny" data-delete="${esc(f.fieldCode)}">删除</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="meta-empty">没有匹配的字段</td></tr>';
 }
 
 function renderChecks(container, options, selected) {
@@ -89,6 +89,14 @@ function renderChecks(container, options, selected) {
 
 function checked(container) {
     return Array.from($(container).querySelectorAll('input:checked')).map(input => input.value);
+}
+
+// 字段说明：请求输入字段由运营填写；系统登记的函数绑定 / 数据解析字段的说明由系统维护，只读展示
+function renderDescription(f) {
+    const system = !!f && f.valueSource !== 'REQUEST' && !!f.description;
+    $('editDescription').value = f?.description || '';
+    $('editDescription').readOnly = system;
+    $('editDescriptionHint').textContent = system ? '该字段的取值由系统登记（函数计算 / 字段解析器），说明由系统维护，不可修改' : '';
 }
 
 function renderOperators(selected = []) {
@@ -206,6 +214,7 @@ function openEditor(code) {
     $('editType').value = f?.dataType || 'STRING';
     $('editOptions').value = f?.valueOptions || '';
     $('editEnabled').checked = f?.enabled ?? true;
+    renderDescription(f);
     renderChecks('editRules', rules.map(r => [r, r]), split(f?.allowedRules || 'C2'));
     renderOperators(split(f?.allowedOperators || ''));
     // 取值来源：没有配置过的旧字段按请求输入；集合字段只能由字段解析器取数
@@ -242,6 +251,7 @@ async function saveField(event) {
         allowedRules: withRetainedC10(checked('editRules'), split(selectedField(editingCode)?.allowedRules || '')).join(','),
         valueOptions: $('editOptions').disabled ? '' : $('editOptions').value.trim(),
         enabled: $('editEnabled').checked,
+        description: $('editDescription').value.trim(),
         // 取值来源随每次保存显式提交：REQUEST 请求输入 / FUNCTION 函数计算（须指定函数）/ DATA_RESOLVER 数据解析（须指定解析器）
         valueSource: source,
         functionCode: bound ? $('editFunction').value : null,

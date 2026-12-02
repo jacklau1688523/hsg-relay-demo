@@ -384,6 +384,13 @@ public class C2Service {
         return enabled && start != null && !now.isBefore(start) && (end == null || now.isBefore(end));
     }
 
+    /** 多值字段本次交易的取值：多个非空值去重后用逗号连接，全部为空时为 null。 */
+    static String joined(String... values) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String value : values) if (!normalize(value).isEmpty()) out.add(normalize(value));
+        return out.isEmpty() ? null : String.join(",", out);
+    }
+
     /** 取值归一化：去首尾空白、转大写（C2 判定与 C2 集合字段解析器共用）。 */
     static String normalize(String value) {
         return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
@@ -460,6 +467,15 @@ public class C2Service {
         variables.put("clientCountry", req.clientCountry());
         variables.put("intermediaryCountry", req.intermediaryCountry());
         variables.put("purpose", req.purpose());
+        // 合作方限制用的普通字段（多值用逗号连接，IN / NOT_IN 按任一值判断）：受益人国家 = 受益行 + 受益人地址国家，币种 = 交易 + 扣账币种，
+        // 董事 / UBO 国籍 = 全部董事与 UBO 的国籍（归一化：去空白、转大写）
+        variables.put("beneficiaryCountry", joined(req.beneficiaryBankCountry(), req.beneficiaryAddressCountry()));
+        variables.put("currency", joined(req.paymentCurrency(), req.debitCurrency()));
+        List<String> directors = sent(req.directorNationalities(), req.directorUboNationalities());
+        List<String> ubos = sent(req.uboNationalities(), req.directorUboNationalities());
+        variables.put("directorUboNationality", directors == null && ubos == null ? null
+                : String.join(",", java.util.stream.Stream.concat(directors == null ? java.util.stream.Stream.<String>empty() : directors.stream(),
+                        ubos == null ? java.util.stream.Stream.<String>empty() : ubos.stream()).distinct().toList()));
         // 全局附加条件里函数节点 / 数据解析字段的执行上下文：九个固定交易要素以模拟请求为准（与 variables 同源，不接受 variables 覆盖），
         // 国籍清单与限制取值同样归一化（去首尾空白、转大写），没有上送时保持为空（引用它的集合函数会报「没有取值」，不会当成空清单）
         Map<String, Object> transaction = new LinkedHashMap<>();

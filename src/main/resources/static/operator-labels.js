@@ -21,6 +21,7 @@ const OPERATOR_LABELS = Object.freeze({
     LT: '小于 <',
     LTE: '小于等于 ≤',
     IN: '属于 IN',
+    NOT_IN: '不属于 NOT_IN',
     CONTAINS: '包含 CONTAINS',
     NOT_CONTAINS: '不包含 NOT_CONTAINS'
 });

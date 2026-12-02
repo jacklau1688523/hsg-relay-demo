@@ -226,7 +226,7 @@ function c1Add(path,kind){
 }
 // c1Shown：上一次重绘时展示给操作员的提示（字段被停用 / 条件值失效），用于判断改值后是否需要重绘
 let c1Notices=[],c1Shown=[];
-function c1HasOptions(node){const f=c1Fields().find(x=>x.fieldCode===node.field);return node.operator!=='IN'&&(f?.fieldCode==='candidateProviderCode'||f?.dataType==='BOOLEAN'||c1Split(f?.valueOptions).length>0);}
+function c1HasOptions(node){const f=c1Fields().find(x=>x.fieldCode===node.field);return !['IN','NOT_IN'].includes(node.operator)&&(f?.fieldCode==='candidateProviderCode'||f?.dataType==='BOOLEAN'||c1Split(f?.valueOptions).length>0);}
 function c1Change(path,key,value){const node=c1Node(path);node[key]=value;if(key==='field'){const f=c1Fields().find(x=>x.fieldCode===value);node.operator=c1Split(f?.allowedOperators)[0]||'EQ';node.value=c1DefaultValue(f);}if(key==='field'||key==='operator'||key==='logic'||(key==='value'&&c1Shown.length&&c1HasOptions(node)))c1RenderTree();else c1InvalidateExpression();}
 function c1InvalidateExpression(){
   c1CompiledExpression=null;
@@ -254,7 +254,7 @@ function c1RenderLeaf(node,path){
   // 已保存条件引用的字段在元数据中心停用或不再适用 C1 时，换成当前首个可用字段，并在表达式区提示
   if(!fields.some(x=>x.fieldCode===node.field)){c1Notices.push(`字段 ${node.field||'（空）'} 已在元数据中心停用或不再适用 ${c1RuleCode}，对应条件已换成当前可用字段，请核对后再保存`);node.field=f.fieldCode;node.operator=c1Split(f.allowedOperators)[0];node.value=c1DefaultValue(f);}
   const ops=c1Split(f.allowedOperators);if(!ops.includes(node.operator))node.operator=ops[0];
-  const values=node.operator!=='IN'?(f.fieldCode==='candidateProviderCode'?providers.map(p=>p.code):f.dataType==='BOOLEAN'?['true','false']:c1Split(f.valueOptions)):[];
+  const values=!['IN','NOT_IN'].includes(node.operator)?(f.fieldCode==='candidateProviderCode'?providers.map(p=>p.code):f.dataType==='BOOLEAN'?['true','false']:c1Split(f.valueOptions)):[];
   // 还没有取值时（例如刚从 IN 的文本框切到 EQ）取第一个可选值，与下拉实际显示的保持一致
   if(values.length&&!String(node.value??'').trim())node.value=values[0];
   const current=String(node.value??'');

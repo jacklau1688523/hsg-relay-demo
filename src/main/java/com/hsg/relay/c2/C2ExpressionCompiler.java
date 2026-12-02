@@ -59,12 +59,13 @@ public class C2ExpressionCompiler {
         if (def == null) throw new IllegalArgumentException("C2 字段库中未启用的字段: " + field);
         if (!def.operators().contains(op)) throw new IllegalArgumentException(field + " 不支持 " + op);
         JsonNode value = node.get("value");
-        if ("IN".equals(op)) {
+        if ("IN".equals(op) || "NOT_IN".equals(op)) {
             if (value == null || !value.isArray() || value.isEmpty() || value.size() > 40)
-                throw new IllegalArgumentException("IN 必须为1~40个值的数组");
+                throw new IllegalArgumentException("IN / NOT_IN 必须为1~40个值的数组");
             List<String> parts = new ArrayList<>();
             for (JsonNode item : value) parts.add("(" + field + " == " + literal(item, def) + ")");
-            return "(" + String.join(" || ", parts) + ")";
+            String text = "(" + String.join(" || ", parts) + ")";
+            return "NOT_IN".equals(op) ? "(!" + text + ")" : text;
         }
         String symbol = switch (op) {
             case "EQ" -> "==";

@@ -7,6 +7,7 @@ import com.googlecode.aviator.AviatorEvaluator;
 import com.googlecode.aviator.AviatorEvaluatorInstance;
 import com.googlecode.aviator.Expression;
 import com.googlecode.aviator.runtime.function.AbstractFunction;
+import com.googlecode.aviator.runtime.type.AviatorBoolean;
 import com.googlecode.aviator.runtime.type.AviatorDecimal;
 import com.googlecode.aviator.runtime.type.AviatorObject;
 import com.hsg.relay.domain.FieldDefinition;
@@ -65,6 +66,26 @@ public class ExpressionService {
         this.fieldResolver = fieldResolver;
         this.fieldValues = fieldValues;
         engine.addFunction(new DecimalAddFunction());
+        engine.addFunction(new TokenInFunction());
+    }
+
+    /** 逗号分隔多值字段的成员判断（IN / NOT_IN 编译时使用）：token_in("CN,RU", "RU") 为 true；取值为空或不含该值为 false。 */
+    static final String TOKEN_IN = "token_in";
+
+    private static final class TokenInFunction extends AbstractFunction {
+        @Override
+        public String getName() {
+            return TOKEN_IN;
+        }
+
+        @Override
+        public AviatorObject call(Map<String, Object> env, AviatorObject value, AviatorObject token) {
+            Object v = value == null ? null : value.getValue(env);
+            Object t = token == null ? null : token.getValue(env);
+            if (v == null || t == null) return AviatorBoolean.FALSE;
+            for (String part : v.toString().split(",")) if (t.toString().equals(part.trim())) return AviatorBoolean.TRUE;
+            return AviatorBoolean.FALSE;
+        }
     }
 
     /** {@link #DECIMAL_ADD} 的实现：两个操作数都必须是精确数值（BigDecimal / 整数），null、浮点数、字符串一律报错。 */
@@ -493,14 +514,19 @@ if (n.children() != null && !n.children().isEmpty()) {
             checkOption(f, n.value().toString());
             return new Text("(" + left.expression() + " " + symbol(n.operator()) + " " + literal + ")", "(" + left.readable() + " " + symbol(n.operator()) + " " + literal + ")");
         }
-        if ("IN".equals(n.operator())) {
+        if ("IN".equals(n.operator()) || "NOT_IN".equals(n.operator())) {
+            // 属于 / 不属于：IN 编译成「等于任一值」，NOT_IN 是它的取反；条件值都是逗号分隔的 1~40 个值
             if (List.of("DECIMAL", "INTEGER", "BOOLEAN").contains(f.dataType))
-                throw new IllegalArgumentException("该类型不支持 IN");
+                throw new IllegalArgumentException("该类型不支持 IN / NOT_IN");
             String[] parts = n.value().toString().split(",");
-            if (parts.length == 0 || parts.length > 40) throw new IllegalArgumentException("IN 只允许1~40个值");
+            if (parts.length == 0 || parts.length > 40) throw new IllegalArgumentException("IN / NOT_IN 只允许1~40个值");
             for (String part : parts) checkOption(f, part.trim());
-            String text = "(" + String.join(" || ", Arrays.stream(parts).map(x -> "(" + f.fieldCode + " == '" + x.trim().replace("\\", "\\\\").replace("'", "\\'") + "')").toList()) + ")";
-            return leaf(text, leaves);
+            // 字段取值可以是逗号连接的多个值（如董事 / UBO 国籍 "CN,RU"）：等于整个取值，或取值拆开后包含它，都算属于
+            String text = "(" + String.join(" || ", Arrays.stream(parts).map(x -> {
+                String item = "'" + x.trim().replace("\\", "\\\\").replace("'", "\\'") + "'";
+                return "(" + f.fieldCode + " == " + item + " || token_in(" + f.fieldCode + ", " + item + "))";
+            }).toList()) + ")";
+            return leaf("NOT_IN".equals(n.operator()) ? "(!" + text + ")" : text, leaves);
         }
         checkOption(f, n.value().toString());
         String text = "(" + f.fieldCode + " " + symbol(n.operator()) + " " + literal + ")";

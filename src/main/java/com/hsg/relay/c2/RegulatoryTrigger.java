@@ -35,7 +35,7 @@ final class RegulatoryTrigger {
         if (node.isFunction()) return functionText(node);
         if (node.children() != null && !node.children().isEmpty())
             return "(" + String.join("OR".equals(node.logic()) ? " 或 " : " 且 ", node.children().stream().map(RegulatoryTrigger::text).toList()) + ")";
-        String operator = "IN".equals(node.operator()) ? "属于" : SYMBOL.getOrDefault(node.operator(), String.valueOf(node.operator()));
+        String operator = "IN".equals(node.operator()) ? "属于" : "NOT_IN".equals(node.operator()) ? "不属于" : SYMBOL.getOrDefault(node.operator(), String.valueOf(node.operator()));
         return node.field() + " " + operator + " " + node.value();
     }
 
