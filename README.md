@@ -74,6 +74,23 @@ C1 MySQL 数据库，自动更新会增加 `relay_rule_field.value_options` 列�
   `INTERMEDIARY_COUNTRY` / `CURRENCY` / `PURPOSE`，逐项配置屏蔽名单，自动映射固定返回码。维护入口在合作方详情页（
   `/provider-detail.html?code=合作方编码&tab=restrictions`）的「合作方限制」页签，按合作方显示其限制列表并支持新增 /
   编辑 / 启停（C2 校验实时读取）。
+- **合作方限制的元数据字段（规范 6.2 第 1–7 条，配置驱动）**：执行器不再强制执行合作方限制；启动时由 `C2RestrictionMetadataSeed` 为每条规则登记一个函数库函数和一个绑定它的
+  BOOLEAN 字段（幂等，已存在的不覆盖），在 C2 全局附加条件（`/api/c2/condition`）里把字段配成「等于 false」即「未命中限制」，不配置的字段不检查：
+
+  | 规范条款 | 字段（= 函数编码） | 判断的要素 | 限制类型 | 命中原因码 |
+  |---|---|---|---|---|
+  | 1 | `beneficiaryCountryRestricted` | 受益行国家、受益人地址国家 | `BENEFICIARY_COUNTRY` | `RESTRICTED_COUNTRY` |
+  | 2 | `directorUboNationalityRestricted` | 客户全部董事 / UBO 国籍（逐个核对） | `DIRECTOR_UBO_NATIONALITY` | `RESTRICTED_NATIONALITY` |
+  | 3 | `beneficiaryRegionRestricted` | 受益人地区（没有地区时不命中） | `BENEFICIARY_REGION` | `RESTRICTED_REGION` |
+  | 4 | `orderingCountryRestricted` | 付款客户国家、发起方国家 | `ORDERING_COUNTRY` | `RESTRICTED_COUNTRY` |
+  | 5 | `intermediaryCountryRestricted` | 中间行国家（没有中间行时不命中，不查合作方自己的代理行） | `INTERMEDIARY_COUNTRY` | `RESTRICTED_COUNTRY` |
+  | 6 | `currencyRestricted` | 交易币种、扣账币种 | `CURRENCY` | `RESTRICTED_CURRENCY` |
+  | 7 | `purposeRestricted` | 交易用途代码（没有用途时不命中） | `PURPOSE` | `RESTRICTED_PURPOSE` |
+  | 8 | （无需字段） | 监管路由规则 + 合作方能力标签 | — | `REG_RULE_NOT_MET` |
+
+  数据来自合作方详情「合作方限制」页签的记录（按决策时间判断生效，取值去空白、转大写）；任一字段为 true 时 C2 返回 `C2_CONDITION_NOT_MET`。
+  第 2 条在没有上送董事 / UBO 国籍时按未通过处理（上送空清单才是「确认没有」）；第 8 条由执行器按「监管路由规则」配置执行，与全局附加条件无关。
+  Handler 为 `ProviderRestrictionHitFunctions`（只读，入参全部来自执行上下文）。
 - **合作方能力标签**：按合作方编辑标签（如 `SWIFT`、`CNY_ONSHORE`）。维护入口在合作方新增 / 编辑页（`/provider-edit.html`）的「C2
   能力标签」勾选区——原 C2 页面的「合作方能力标签」标签页已并入此处，C2 页面仅保留模拟校验中的标签只读展示。
 - **C2 校验顺序与配置来源**（`/c2.html` 顶部面板，对应 C1 首页的「过滤顺序与配置来源」）：按规则编辑器设计的 C2 条件结构展示——根条件组 8 项、全部满足（AND），每项是一个规则组，组内是若干「字段命中屏蔽 等于 false」的叶子条件，
