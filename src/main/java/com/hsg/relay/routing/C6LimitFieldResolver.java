@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.util.Set;
 
 /**
  * 元数据字段 providerTodayUsedUsd / providerProjectedDailyUsedUsd / transactionAmountUsd 的解析器（C6 交易限额）。
@@ -23,6 +24,10 @@ public class C6LimitFieldResolver implements FieldValueResolver {
     /** 本笔交易美元等价金额（CONTEXT 作用域）：取自本次评估的输入，与当日累计快照同属一次决策。 */
     public static final String FIELD_TXN_AMOUNT = "transactionAmountUsd";
     public static final String DAILY_USAGE_KEY = "c6.dailyUsage";
+    /** 适用范围字段（条件树里的范围条件）：取自本次评估输入的交易要素；未上送时取值为空串（与任何非空条件值都不相等）。 */
+    public static final String FIELD_CURRENCY = "txnPaymentCurrency", FIELD_COUNTRY = "txnBeneficiaryBankCountry", FIELD_REGION = "txnBeneficiaryRegion",
+            FIELD_BIC8 = "txnBeneficiaryBankBic8", FIELD_CHARGE = "txnChargeOption";
+    public static final Set<String> SCOPE_FIELDS = Set.of(FIELD_CURRENCY, FIELD_COUNTRY, FIELD_REGION, FIELD_BIC8, FIELD_CHARGE);
     private static final MathContext MC = MathContext.DECIMAL128;
 
     @Override
@@ -32,6 +37,7 @@ public class C6LimitFieldResolver implements FieldValueResolver {
 
     @Override
     public Object resolve(String fieldCode, RuleExecutionContext context) {
+        if (SCOPE_FIELDS.contains(fieldCode)) return scopeValue(fieldCode, context);
         if (!FIELD_TODAY_USED.equals(fieldCode) && !FIELD_PROJECTED.equals(fieldCode) && !FIELD_TXN_AMOUNT.equals(fieldCode))
             throw new IllegalArgumentException("字段解析器 " + RESOLVER_CODE + " 不支持字段 " + fieldCode);
         if (context == null || context.data(DAILY_USAGE_KEY) == null)
@@ -48,5 +54,15 @@ public class C6LimitFieldResolver implements FieldValueResolver {
         }
         if (amount == null) throw new IllegalStateException("本笔交易美元等价金额未提供，不能按 0 处理");
         return amount;
+    }
+
+    /** 适用范围字段取值：统一大写；BIC 取前 8 位；未上送的要素返回空串（解析器不接受 null，空串与任何条件值都不相等）。 */
+    static String scopeValue(String fieldCode, RuleExecutionContext context) {
+        String path = FIELD_CURRENCY.equals(fieldCode) ? "transaction.paymentCurrency" : FIELD_COUNTRY.equals(fieldCode) ? "transaction.beneficiaryBankCountry"
+                : FIELD_REGION.equals(fieldCode) ? "transaction.beneficiaryRegion" : FIELD_BIC8.equals(fieldCode) ? "transaction.beneficiaryBankBic" : "transaction.chargeOption";
+        Object raw = context == null ? null : context.value(path);
+        String text = raw == null ? "" : raw.toString().trim().toUpperCase();
+        if (FIELD_BIC8.equals(fieldCode) && text.length() > 8) text = text.substring(0, 8);
+        return text;
     }
 }

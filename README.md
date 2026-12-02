@@ -814,6 +814,18 @@ history.back()）、手机布局；与改动前逐像素比对，桌面端详情
 - `PUT /api/c6/today`：提交 `{revision,provider,todayUsd}` 更新演示当日累计。
 - `POST /api/c6/simulate`：提交交易字段，返回 PASS / LIMIT_PER_PAYMENT / LIMIT_DAILY / NO_REACH 及逐步判定明细。
 
+**限额规则页的适用范围条件**（2026-12-02）：`/c6.html` 每条限额规则的规则属性只剩「适用合作方」；交易币种 / 受益行国家 / 受益人地区 / 银行 BIC8 / 扣费方式改为根条件组里的字段
+（`txnPaymentCurrency` / `txnBeneficiaryBankCountry` / `txnBeneficiaryRegion` / `txnBeneficiaryBankBic8` / `txnChargeOption`，STRING，只支持 等于 / 不等于 / IN；
+币种、扣费方式为下拉值，国家、地区、BIC8 手填），与「美元等价金额」等字段在同一个字段下拉里选择，条件行上标注「适用范围」。
+
+- 语义：这些范围条件全部成立，规则才适用于本笔交易（不成立不算超限，只是不选用这条规则，没有其他适用规则时为 `LIMIT_CONFIG_MISSING`）；范围条件只能放在 AND
+  条件组里（放进 OR 组会被校验拒绝，否则范围成立时整组成立会绕过限额条件）。
+- 精度：按范围字段各计一次——地区 8 ＞ 国家 4 ＞ BIC8 2 ＞ 币种 1（扣费方式不计分），与旧规则属性的口径一致；同精度且范围重叠的两条启用规则不能同时发布
+  （重叠判定只看 AND 组里的 等于 / IN 范围条件，「不等于」按不限处理）。
+- 旧数据：启动时自动把草稿 / 旧覆盖行迁出的规则里原来的币种、国家、地区、BIC、扣费方式属性转换成条件树开头的范围条件（规则属性只留合作方）；已发布版本不改，
+  执行时照旧识别旧属性。升级后草稿与已发布版本会显示「有差异，待发布」，核对后重新发布即可。
+- 页签「历史版本」「操作审计」已隐藏（接口保留）。
+
 ## C7 综合成本页面
 
 **模拟入口显示开关**（2026-12-02）：各校验页（C1–C9）的模拟 / 试算 / 回放入口由 `application.yml` 的 `hsg.simulation` 控制展示。`hsg.simulation.enabled: false` 全部隐藏；`hsg.simulation.checks.C5: true` 这类按页覆盖（未写的页跟随 `enabled`）。页面通过 `GET /api/ui/simulation` 读取后隐藏带 `data-sim` 的元素（`sim-ui.js`），只影响展示，`/simulate` 等接口不变。

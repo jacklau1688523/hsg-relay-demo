@@ -169,7 +169,7 @@
                     <div class="muted" style="margin-top:8px">发布 = 把当前已保存的草稿固化为新版本（只增不改）。发布前检查规则结构及同精度范围冲突；生效时间不能早于上一版本的发布时间。发布后路由引擎立即改用已发布的 C6 规则，旧覆盖行上的限额不再参与判定（数据保留）。</div>
                 </div>
                 <section id="conditionView" class="panel">
-                    <div class="rowbetween"><div><h2>限额规则（每个根条件组 = 一条独立规则）</h2><div class="muted">规则之间没有 AND / OR：先按适用范围选出最精确的一条（精确地区 ＞ 精确国家 ＞ 指定 BIC ＞ 精确币种），再执行它的条件树。合作方留空表示全部合作方；条件组可使用 AND / OR，只有整棵条件树不匹配时才剔除候选。</div></div>
+                    <div class="rowbetween"><div><h2>限额规则（每个根条件组 = 一条独立规则）</h2><div class="muted">规则之间没有 AND / OR：先按适用范围选出最精确的一条（精确地区 ＞ 精确国家 ＞ 指定 BIC ＞ 精确币种），再执行它的条件树。适用合作方留空表示全部合作方；币种 / 受益行国家 / 受益人地区 / 银行 BIC8 / 扣费方式在条件组里用对应的字段配置（范围条件全部成立，这条规则才适用）；条件组可使用 AND / OR，只有整棵条件树不匹配时才剔除候选。</div></div>
                         <span class="c1-mode"><span id="c1ModeBadge" class="badge pending">预览</span><button id="c1EditButton" type="button" class="btn" onclick="c1StartEditing()">✎ 编辑</button><button id="c1CancelButton" type="button" class="btn secondary" onclick="c1CancelEditing()" hidden>取消</button></span></div>
                     <div id="c1ConditionArea"><div class="c1-fold-tools"><button type="button" class="btn secondary tiny" onclick="c1FoldAll(true)">全部收起</button><button type="button" class="btn secondary tiny" onclick="c1FoldAll(false)">全部展开</button></div><div id="c1ConditionTree"></div><div id="c1Compiled" class="code" style="margin-top:10px">点击「校验并生成表达式」查看</div></div>
                     <div id="c1ConditionError" class="err"></div><div id="c1ConditionGood" class="good"></div>

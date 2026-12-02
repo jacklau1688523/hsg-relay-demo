@@ -1,6 +1,7 @@
 'use strict';
-// C6 交易限额规则页面：条件树编辑器复用 c1-conditions.js（通过 window.C1_EDITOR_HOOKS 注入 C6 的差异：字段范围、根组的适用范围、
-// 保存 / 校验接口），本文件只负责 C6 特有的部分：规则属性（适用范围）、草稿 / 发布 / 迁移、历史版本、审计、模拟试算。
+// C6 交易限额规则页面：条件树编辑器复用 c1-conditions.js（通过 window.C1_EDITOR_HOOKS 注入 C6 的差异：字段范围、根组的适用合作方、
+// 保存 / 校验接口），本文件只负责 C6 特有的部分：规则属性（适用合作方）、草稿 / 发布 / 迁移、历史版本、审计、模拟试算。
+// 币种 / 国家 / 地区 / 银行 BIC8 / 扣费方式是条件树里的范围条件（字段 txnPaymentCurrency 等），不再是规则属性。
 const $ = id => document.getElementById(id), esc = v => String(v ?? '—').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 let providers = [], fieldDefs = [];
 async function api(path, options = {}) {
@@ -16,6 +17,10 @@ const TABS = {rules: 'tabRules', history: 'tabHistory', audit: 'tabAudit', sim: 
 // 原因码：本笔金额（新字段 transactionAmountUsd / 旧字段 amountUsd）→ 单笔限额；旧派生字段 → 每日限额；加法条件「当日累计 + 本笔金额」→ 每日限额
 const MANDATORY = {amountUsd: 'LIMIT_PER_PAYMENT', transactionAmountUsd: 'LIMIT_PER_PAYMENT', providerProjectedDailyUsedUsd: 'LIMIT_DAILY'};
 const C6_FIELDS = Object.keys(MANDATORY).concat(['providerTodayUsedUsd']);
+// 适用范围字段：币种 / 国家 / 地区 / 银行 BIC8 / 扣费方式作为条件写在根条件组里（范围条件全部成立，这条规则才适用）
+const SCOPE_FIELDS = ['txnPaymentCurrency', 'txnBeneficiaryBankCountry', 'txnBeneficiaryRegion', 'txnBeneficiaryBankBic8', 'txnChargeOption'];
+const isScopeField = code => SCOPE_FIELDS.includes(code);
+C6_FIELDS.push(...SCOPE_FIELDS);
 const TODAY = 'providerTodayUsedUsd', TXN_AMOUNT = 'transactionAmountUsd';
 // 加法条件的左操作数（受控结构：只能是 EXPRESSION / ADD / 两个 FIELD 操作数，页面不提交任何表达式文本）
 const isAdd = node => node?.leftOperand?.operation === 'ADD';
@@ -57,8 +62,18 @@ function ensureRoot(root) {
     if (root.enabled === undefined) root.enabled = true;
     return root;
 }
-// 与服务端一致的匹配精度：精确地区 8、精确国家 4、指定 BIC 2、精确币种 1
-const specificity = s => (s.region !== 'ALL' ? 8 : 0) + (s.country !== 'ALL' ? 4 : 0) + (s.bics.length ? 2 : 0) + (s.currency !== 'ALL' ? 1 : 0);
+// 与服务端一致的匹配精度：精确地区 8、精确国家 4、指定 BIC 2、精确币种 1（旧规则属性与条件树里的范围字段按字段各计一次；扣费方式不计分）
+const SCOPE_WEIGHT = {txnBeneficiaryRegion: 8, txnBeneficiaryBankCountry: 4, txnBeneficiaryBankBic8: 2, txnPaymentCurrency: 1};
+function specificity(root) {
+    const s = root.scope || emptyScope(), fields = new Set();
+    if (s.region !== 'ALL') fields.add('txnBeneficiaryRegion');
+    if (s.country !== 'ALL') fields.add('txnBeneficiaryBankCountry');
+    if (s.bics.length) fields.add('txnBeneficiaryBankBic8');
+    if (s.currency !== 'ALL') fields.add('txnPaymentCurrency');
+    const walk = node => { if (Array.isArray(node.children)) node.children.forEach(walk); else if (isScopeField(node.field)) fields.add(node.field); };
+    walk(root);
+    return [...fields].reduce((sum, f) => sum + (SCOPE_WEIGHT[f] ?? 0), 0);   // 扣费方式不计分
+}
 // 提交前统一：限额字段使用相应原因码，其它条件使用 LIMIT_CONDITION；范围编码大写
 function normalize(tree) {
     const copy = JSON.parse(JSON.stringify(tree));
@@ -96,7 +111,10 @@ window.C1_EDITOR_HOOKS = {
         const add = isAdd(node);
         const sel = (label, list, value, action) => `<select class="c6-op" aria-label="${label}" title="${label}" onchange="${action}">${list.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === value ? 'selected' : ''}>${esc(c1FieldLabel(x))}</option>`).join('')}</select>`;
         const mode = `<select class="c6-mode" aria-label="条件左侧模式" title="普通字段比较 / 两个元数据字段相加后比较" onchange="c6SetMode('${path}',this.value)"><option value="FIELD" ${add ? '' : 'selected'}>字段</option><option value="ADD" ${add ? 'selected' : ''}>加法计算</option></select>`;
-        if (!add) return mode + `<select aria-label="条件字段" onchange="c1Change('${path}','field',this.value)">${fields.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === node.field ? 'selected' : ''}>${esc(c1FieldLabel(x))}</option>`).join('')}</select>`;
+        const fieldSelect = `<select aria-label="条件字段" onchange="c1Change('${path}','field',this.value)">${fields.map(x => `<option value="${esc(x.fieldCode)}" ${x.fieldCode === node.field ? 'selected' : ''}>${esc(c1FieldLabel(x))}</option>`).join('')}</select>`;
+        // 范围字段只做等值 / IN 比较，不参与加法计算：只显示字段下拉，不显示「字段 / 加法计算」模式
+        if (isScopeField(node.field)) return fieldSelect;
+        if (!add) return mode + fieldSelect;
         const b = node.leftOperand.operands[1].fieldCode;
         const bList = numeric.some(x => x.fieldCode === b) ? numeric : numeric.concat([{fieldCode: b, fieldName: b + '（已不可用）', dataType: 'DECIMAL'}]);
         return mode + sel('字段 A', numeric, node.field, `c6SetOperand('${path}',0,this.value)`) + `<span class="c6-plus" title="字段 A + 字段 B（BigDecimal 相加后与限额比较）">+</span>` + sel('字段 B', bList.filter(x => x.fieldCode !== node.field), b, `c6SetOperand('${path}',1,this.value)`);
@@ -128,19 +146,16 @@ window.C1_EDITOR_HOOKS = {
     rootHeadExtra: (root, index) => {
         ensureRoot(root);
         const s = root.scope, src = root.source?.type === 'REACH' ? `<span class="badge pending" title="由旧 C3 覆盖行 #${root.source.reachIndex} 迁移生成，发布后旧限额不再使用">迁移自覆盖行 #${root.source.reachIndex}</span>` : '';
-        const options = (list, current, all) => (all ? `<option value="ALL" ${current === 'ALL' ? 'selected' : ''}>ALL（不限）</option>` : '') + [...new Set(list.concat([current]).filter(x => x && x !== 'ALL'))].sort().map(x => `<option value="${esc(x)}" ${x === current ? 'selected' : ''}>${esc(x)}</option>`).join('');
         return `<label class="c6-enabled" title="停用的规则不参与匹配（相当于没有这条限额）"><input type="checkbox" ${root.enabled !== false ? 'checked' : ''} onchange="c6SetRoot(${index},'enabled',this.checked)"> 启用</label><span class="mono c6-ruleid" title="规则 ID（稳定，迁移规则与旧覆盖行一一对应）">${esc(root.ruleId)}</span>${src}
-      <div class="c6-scope"><div class="c6-scope-title">适用范围 <span class="badge pending" id="c6Spec-${index}" title="精确地区 8 ＞ 精确国家 4 ＞ 指定 BIC 2 ＞ 精确币种 1；同精度且范围重叠的两条启用规则不能同时发布">精度 ${specificity(s)}</span><span class="muted" id="c6ScopeNote-${index}">${s.providers.length ? '' : '全部合作方'}</span></div>
+      <div class="c6-scope"><div class="c6-scope-title">适用合作方 <span class="muted" id="c6ScopeNote-${index}">${s.providers.length ? '（可多选）' : '（不选 = 全部合作方）'}</span><span class="badge pending" id="c6Spec-${index}" style="margin-left:auto" title="精度按条件组里的范围条件计算：精确地区 8 ＞ 精确国家 4 ＞ 指定 BIC 2 ＞ 精确币种 1；同精度且范围重叠的两条启用规则不能同时发布">精度 ${specificity(root)}</span></div>
         <div class="c6-scope-grid">
-          <div class="c6-sc"><label>适用合作方（可多选）</label><input class="c6-provsearch" aria-label="搜索合作方" placeholder="搜索合作方编码 / 名称…" oninput="c6FilterProviders(this)"><div class="c6-provlist">${providers.map(p => `<label><input type="checkbox" value="${esc(p.code)}" ${s.providers.includes(p.code) ? 'checked' : ''} onchange="c6ToggleProvider(${index},'${esc(p.code)}',this.checked)"> ${esc(p.code)} · ${esc(p.name)}</label>`).join('')}</div></div>
-          <div class="c6-sc"><label>交易币种</label><select aria-label="交易币种" onchange="c6SetScope(${index},'currency',this.value)">${options(CURRENCIES, s.currency, true)}</select></div>
-          <div class="c6-sc"><label>受益行国家</label><input aria-label="受益行国家" list="c6Countries" value="${esc(s.country === 'ALL' ? '' : s.country)}" placeholder="ALL 或两位国家码，如 CN" onchange="c6SetScope(${index},'country',this.value)"></div>
-          <div class="c6-sc"><label>受益人地区</label><input aria-label="受益人地区" value="${esc(s.region === 'ALL' ? '' : s.region)}" placeholder="ALL 或 ISO 3166-2，如 CN-GD" onchange="c6SetScope(${index},'region',this.value)"></div>
-          <div class="c6-sc"><label>银行 BIC8 范围（逗号分隔，空 = 任意银行）</label><input aria-label="银行 BIC 范围" value="${esc(s.bics.join(','))}" placeholder="CHASUS33, ICBKCNBJ" onchange="c6SetScope(${index},'bics',this.value)"></div>
-          <div class="c6-sc"><label>扣费方式（不选 = 任意）</label>${CHARGES.map(c => `<label class="c6-charge"><input type="checkbox" ${s.charges.includes(c) ? 'checked' : ''} onchange="c6SetCharge(${index},'${c}',this.checked)"> ${c}</label>`).join('')}</div>
-        </div></div>`;
+          <div class="c6-sc"><input class="c6-provsearch" aria-label="搜索合作方" placeholder="搜索合作方编码 / 名称…" oninput="c6FilterProviders(this)"><div class="c6-provlist">${providers.map(p => `<label><input type="checkbox" value="${esc(p.code)}" ${s.providers.includes(p.code) ? 'checked' : ''} onchange="c6ToggleProvider(${index},'${esc(p.code)}',this.checked)"> ${esc(p.code)} · ${esc(p.name)}</label>`).join('')}</div></div>
+        </div></div>
+        <div class="muted" style="margin:4px 0 0">币种 / 国家 / 地区 / 银行 / 扣费方式请在下方条件组里用「交易币种、受益行国家、受益人地区、受益行银行 BIC8、扣费方式」字段配置。</div>`;
     },
-    leafExtra: node => isAdd(node)
+    leafExtra: node => isScopeField(node.field)
+        ? `<span class="c6-extra" title="适用范围条件：规则的范围条件全部成立，这条规则才适用于本笔交易（不成立不算超限，只是不选用这条规则）">适用范围</span>`
+        : isAdd(node)
         ? `<span class="c6-mandatory" title="每日限额：合作方当日累计 + 本笔金额 ≤ 限额（当日累计不含本笔，不会重复相加）">LIMIT_DAILY</span>`
         : MANDATORY[node.field]
         ? `<span class="c6-mandatory" title="可选限额条件；仅当整棵条件树不匹配时返回原因码">${MANDATORY[node.field]}</span>`
@@ -148,26 +163,14 @@ window.C1_EDITOR_HOOKS = {
 };
 const rootAt = index => ensureRoot(c1Roots()[index]);
 function c6ScopeBadge(index) {
-    const root = rootAt(index), badge = $(`c6Spec-${index}`), note = $(`c6ScopeNote-${index}`);
-    if (badge) badge.textContent = `精度 ${specificity(root.scope)}`;
-    if (note) note.textContent = root.scope.providers.length ? '' : '全部合作方';
+    const root = rootAt(index), badge = $(`c6Spec-${index}`);
+    if (badge) badge.textContent = `精度 ${specificity(root)}`;
 }
 function c6SetRoot(index, key, value) { rootAt(index)[key] = value; c1InvalidateExpression(); }
-function c6SetScope(index, key, value) {
-    const s = rootAt(index).scope;
-    if (key === 'bics') s.bics = String(value).split(',').map(upper).filter(Boolean);
-    else s[key] = upper(value) || 'ALL';
-    c6ScopeBadge(index); c1InvalidateExpression();
-}
 function c6ToggleProvider(index, code, on) {
     const s = rootAt(index).scope, set = new Set(s.providers);
     on ? set.add(code) : set.delete(code);
     s.providers = [...set]; c6ScopeBadge(index); c1InvalidateExpression();
-}
-function c6SetCharge(index, charge, on) {
-    const s = rootAt(index).scope, set = new Set(s.charges);
-    on ? set.add(charge) : set.delete(charge);
-    s.charges = [...set]; c1InvalidateExpression();
 }
 function c6FilterProviders(input) {
     const q = input.value.trim().toLowerCase(), box = input.nextElementSibling;
@@ -234,7 +237,9 @@ async function c6Publish() {
 }
 
 // ---------- 历史版本 ----------
-const scopeText = s => [s.currency, s.country, s.region, s.bics?.length ? 'BIC ' + s.bics.join('/') : 'BIC ALL', s.charges?.length ? s.charges.join('/') : '扣费 ALL'].join(' / ');
+// 规则属性里只剩合作方；币种 / 国家等范围在条件树里（见表达式 / 逐条件结果）。旧版本快照里可能还有这些属性，有就一并显示
+const scopeText = s => [s.currency && s.currency !== 'ALL' ? s.currency : '', s.country && s.country !== 'ALL' ? s.country : '', s.region && s.region !== 'ALL' ? s.region : '',
+    s.bics?.length ? 'BIC ' + s.bics.join('/') : '', s.charges?.length ? s.charges.join('/') : ''].filter(Boolean).join(' / ') || '不限（见条件）';
 function renderHistory() {
     const v = state.view;
     if (!v) return;
@@ -285,7 +290,7 @@ function renderSimulation(r, input) {
     // 加法条件：字段列显示「A + B」，并单独列出两个字段的原始取值；普通条件操作数列为空
     const operandText = c => (c.operands || []).length ? c.operands.map(x => `${esc(x.label || x.fieldCode)} = ${money(x.value)}`).join('<br>') : '—';
     const fieldText = c => (c.operands || []).length ? `<span class="mono">${esc(c.operands[0].fieldCode)}</span> + <span class="mono">${esc(c.operands[1].fieldCode)}</span>` : `<span class="mono">${esc(c.field)}</span>`;
-    const conditions = (o?.conditions || []).map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${fieldText(c)}</td><td>${esc(c.operator || '=')}</td><td>${money(c.value)}</td><td>${operandText(c)}</td><td>${money(c.actual)}</td><td>${badge(c.passed, c.passed ? '成立' : '不成立')}</td><td class="mono">${esc(c.failureCode)}</td></tr>`).join('');
+    const conditions = (o?.conditions || []).map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${fieldText(c)}</td><td>${esc(c.operator || '=')}</td><td>${isScopeField(c.field) ? esc(c.value) : money(c.value)}</td><td>${operandText(c)}</td><td>${isScopeField(c.field) ? esc(c.actual || '—') : money(c.actual)}</td><td>${badge(c.passed, c.passed ? '成立' : '不成立')}</td><td class="mono">${esc(c.failureCode)}</td></tr>`).join('');
     const rows = [
         ['结果', badge(pass, r.status) + (pass ? ' 条件树匹配，候选保留进入后续校验与排序' : ' 该候选将被 C6 剔除')],
         ['原因码', r.reasons.map(x => `<span class="mono">${esc(x)}</span>`).join('、')],

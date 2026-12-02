@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.*;
@@ -79,6 +80,22 @@ class C6RuleTest {
         leaf.put("type", "FIELD").put("field", field).put("operator", "LTE").put("value", value);
         if (failureCode != null) leaf.put("failureCode", failureCode);
         return leaf;
+    }
+
+    /** 根条件组里第一个指定字段的叶子条件（迁移后范围条件排在限额条件前面，不按下标取）。 */
+    private static ObjectNode leafOf(JsonNode root, String field) {
+        for (JsonNode c : root.path("children")) if (field.equals(c.path("field").asText(""))) return (ObjectNode) c;
+        throw new AssertionError("根条件组里没有字段 " + field + " 的条件：" + root.path("children"));
+    }
+
+    private static void removeLeaf(ObjectNode root, String field) {
+        ArrayNode children = (ArrayNode) root.get("children");
+        for (int i = 0; i < children.size(); i++) if (field.equals(children.get(i).path("field").asText(""))) { children.remove(i); return; }
+        throw new AssertionError("根条件组里没有字段 " + field + " 的条件");
+    }
+
+    private static List<C6RuleService.ConditionResult> limitConditions(C6RuleService.Outcome o) {
+        return o.conditions().stream().filter(c -> !c.field().startsWith("txn")).toList();
     }
 
     private C6RuleService.SimInput sim(String provider, BigDecimal amountUsd, BigDecimal todayUsed, ZonedDateTime at) {
@@ -144,9 +161,13 @@ class C6RuleTest {
             assertThat(rule.source().path("reachIndex").asInt()).isEqualTo(i);
             assertThat(new BigDecimal(rule.source().path("snapshot").path("perPaymentUsd").asText())).isEqualByComparingTo(r.perPaymentUsd());
             assertThat(rule.scope().providers()).containsExactly(r.provider());
-            assertThat(rule.scope().currency()).isEqualTo(r.currency());
-            assertThat(rule.scope().country()).isEqualTo(r.country());
-            assertThat(rule.scope().region()).isEqualTo(r.region());
+            assertThat(rule.scope().currency()).isEqualTo("ALL");
+            // 币种 / 国家 / 地区写进条件树开头的范围条件
+            var fields = new ArrayList<String>();
+            rule.condition().path("children").forEach(c -> fields.add(c.path("field").asText("")));
+            assertThat(fields.contains("txnPaymentCurrency")).as("币种 " + r.currency()).isEqualTo(!r.currency().equals("ALL"));
+            assertThat(fields.contains("txnBeneficiaryBankCountry")).isEqualTo(!r.country().equals("ALL"));
+            assertThat(fields.contains("txnBeneficiaryRegion")).isEqualTo(!r.region().equals("ALL"));
             assertThat(rule.enabled()).isEqualTo(r.active());
         }
         var gd = draft.rules().rules().get(11);
@@ -156,9 +177,16 @@ class C6RuleTest {
         assertThat(gdSummary.dailyUsd()).isEqualByComparingTo("10000000");
         // 迁移后的默认形态：单笔 = 本笔金额 ≤ 限额；每日 = 合作方当日累计 + 本笔金额 ≤ 限额（加法条件）
         var gdCondition = gd.condition();
-        assertThat(gdCondition.get("children").get(0).path("field").asText()).isEqualTo("transactionAmountUsd");
-        assertThat(gdCondition.get("children").get(0).path("failureCode").asText()).isEqualTo("LIMIT_PER_PAYMENT");
-        var daily = gdCondition.get("children").get(1);
+        // 币种 / 国家 / 地区 / BIC / 扣费方式从规则属性搬到条件树开头的范围条件；规则属性只留合作方
+        assertThat(gd.scope().currency()).isEqualTo("ALL");
+        assertThat(gd.scope().region()).isEqualTo("ALL");
+        assertThat(leafOf(gdCondition, "txnPaymentCurrency").path("operator").asText()).isEqualTo("EQ");
+        assertThat(leafOf(gdCondition, "txnPaymentCurrency").path("value").asText()).isEqualTo("USD");
+        assertThat(leafOf(gdCondition, "txnBeneficiaryBankCountry").path("value").asText()).isEqualTo("CN");
+        assertThat(leafOf(gdCondition, "txnBeneficiaryRegion").path("value").asText()).isEqualTo("CN-GD");
+        assertThat(leafOf(gdCondition, "txnChargeOption").path("value").asText()).isEqualTo("BEN,OUR,SHA");
+        assertThat(leafOf(gdCondition, "transactionAmountUsd").path("failureCode").asText()).isEqualTo("LIMIT_PER_PAYMENT");
+        var daily = leafOf(gdCondition, "providerTodayUsedUsd");
         assertThat(daily.path("field").asText()).isEqualTo("providerTodayUsedUsd");
         assertThat(daily.path("leftOperand").path("operation").asText()).isEqualTo("ADD");
         assertThat(daily.path("leftOperand").path("operands").get(1).path("fieldCode").asText()).isEqualTo("transactionAmountUsd");
@@ -287,15 +315,16 @@ class C6RuleTest {
         var tree = tree();
         var gd = (ObjectNode) tree.get("children").get(11);
         gd.put("alias", "PROV-GD 广东地区限额");
-        ((ObjectNode) gd.get("children").get(0)).put("value", "1234567.89");
+        leafOf(gd, "transactionAmountUsd").put("value", "1234567.89");
         int version = rules.view().draft().version();
         save(tree);
         var reloaded = rules.view().draft();
         assertThat(reloaded.version()).isEqualTo(version + 1);
         var gd2 = reloaded.tree().get("children").get(11);
         assertThat(gd2.path("alias").asText()).isEqualTo("PROV-GD 广东地区限额");
-        assertThat(gd2.path("children").get(0).path("value").asText()).isEqualTo("1234567.89");   // 十进制文本，不经 double
-        assertThat(gd2.path("scope").path("region").asText()).isEqualTo("CN-GD");
+        assertThat(leafOf(gd2, "transactionAmountUsd").path("value").asText()).isEqualTo("1234567.89");   // 十进制文本，不经 double
+        assertThat(gd2.path("scope").path("region").asText()).isEqualTo("ALL");
+        assertThat(leafOf(gd2, "txnBeneficiaryRegion").path("value").asText()).isEqualTo("CN-GD");
         assertThat(gd2.path("ruleId").asText()).isEqualTo(gd.path("ruleId").asText());
     }
 
@@ -349,7 +378,7 @@ class C6RuleTest {
         ((ArrayNode) tree.get("children")).removeAll();
         ((ArrayNode) tree.get("children")).add(rule("C6-ONLY-SINGLE", "仅单笔", "PROV-T1", "USD", "ALL", "ALL", "100000", "1000000"));
         ((ArrayNode) tree.get("children").get(0).path("children")).remove(1);
-        assertThat(rules.check(tree.toString()).ok()).isTrue();
+        assertThat(rules.check(tree.toString()).ok()).as(() -> String.join(" | ", rules.check(tree.toString()).errors())).isTrue();
         save(tree);
         assertThat(publish().rules().rules().get(0).condition().path("children")).hasSize(1);
         assertThat(rules.simulate(sim("PROV-T1", new BigDecimal("100"), BigDecimal.ZERO, AT)).passed()).isTrue();
@@ -369,7 +398,7 @@ class C6RuleTest {
         assertThat(draft.scope().providers()).isEmpty();
         assertThat(draft.condition().get("children")).hasSize(1);
         assertThat(rules.compileView(tree.toString()).get("ok")).isEqualTo(true);
-        assertThat(rules.check(tree.toString()).ok()).isTrue();
+        assertThat(rules.check(tree.toString()).ok()).as(() -> String.join(" | ", rules.check(tree.toString()).errors())).isTrue();
         publish();
         assertThat(rules.simulate(sim("PROV-GD", new BigDecimal("100"), BigDecimal.ZERO, AT)).passed()).isTrue();
         // 草稿仍拦住非 C6 字段
@@ -380,16 +409,18 @@ class C6RuleTest {
     @Test
     void publishAllowsMissingPerPaymentLimit() throws Exception {
         var tree = tree();
-        ((ArrayNode) tree.get("children").get(0).path("children")).remove(0);
-        assertThat(rules.check(tree.toString()).ok()).isTrue();
+        removeLeaf((ObjectNode) tree.get("children").get(0), "transactionAmountUsd");
+        assertThat(rules.check(tree.toString()).ok()).as(() -> String.join(" | ", rules.check(tree.toString()).errors())).isTrue();
     }
 
     @Test
     void publishAllowsOrRootAndNestedOr() throws Exception {
         var tree = tree();
         var root = (ObjectNode) tree.get("children").get(0);
+        // 范围条件必须留在 AND 组里：这里只把限额条件放进 OR 根组
+        for (String f : List.of("txnPaymentCurrency", "txnChargeOption")) removeLeaf(root, f);
         root.put("logic", "OR");
-        assertThat(rules.check(tree.toString()).ok()).isTrue();
+        assertThat(rules.check(tree.toString()).ok()).as(() -> String.join(" | ", rules.check(tree.toString()).errors())).isTrue();
         root.put("logic", "AND");
         ArrayNode children = (ArrayNode) root.get("children");
         JsonNode daily = children.remove(1);
@@ -398,25 +429,25 @@ class C6RuleTest {
         or.putArray("children").add(daily);
         or.withArray("children").add(leaf("amountUsd", "0", "LIMIT_CONDITION"));
         children.add(or);
-        assertThat(rules.check(tree.toString()).ok()).isTrue();
+        assertThat(rules.check(tree.toString()).ok()).as(() -> String.join(" | ", rules.check(tree.toString()).errors())).isTrue();
     }
 
     @Test
     void publishRejectsBadAmountButAllowsOtherNumericOperators() throws Exception {
         var tree = tree();
         var root = (ObjectNode) tree.get("children").get(0);
-        ((ObjectNode) root.get("children").get(0)).put("operator", "GTE").put("failureCode", "LIMIT_DAILY");
-        ((ObjectNode) root.get("children").get(1)).put("value", "abc");
+        leafOf(root, "transactionAmountUsd").put("operator", "GTE").put("failureCode", "LIMIT_DAILY");
+        leafOf(root, "providerTodayUsedUsd").put("value", "abc");
         var errors = rules.check(tree.toString()).errors();
         assertThat(errors).anySatisfy(e -> assertThat(e).contains("有效数字"));
-        assertThat(rules.check(tree.toString()).ok()).isFalse();
+        assertThat(rules.check(tree.toString()).ok()).as(() -> String.join(" | ", rules.check(tree.toString()).errors())).isFalse();
     }
 
     @Test
     void publishRejectsNegativeLimitUnknownFieldAndFunctions() throws Exception {
         var tree = tree();
         var root = (ObjectNode) tree.get("children").get(0);
-        ((ObjectNode) root.get("children").get(0)).put("value", "-1");
+        leafOf(root, "transactionAmountUsd").put("value", "-1");
         root.withArray("children").add(leaf("paymentCurrency", "USD", "LIMIT_CONDITION"));
         ObjectNode fn = json.createObjectNode();
         fn.put("type", "FUNCTION").put("functionCode", "clientExcluded").put("operator", "EQ").put("value", "true");
@@ -432,13 +463,13 @@ class C6RuleTest {
         var tree = tree();
         ArrayNode roots = (ArrayNode) tree.get("children");
         roots.add(rule("C6-T1-USD-ALL-ALL-B", "PROV-T1 通用 B", "PROV-T1", "USD", "ALL", "ALL", "5000000", "50000000"));
-        assertThat(rules.check(tree.toString()).ok()).isFalse();
+        assertThat(rules.check(tree.toString()).ok()).as(() -> String.join(" | ", rules.check(tree.toString()).errors())).isFalse();
         assertThat(rules.check(tree.toString()).errors()).anySatisfy(e -> assertThat(e).contains("重叠").contains("PROV-T1"));
         // 不同合作方、或精度不同（精确地区 vs 通配）不冲突
         ObjectNode scope = (ObjectNode) ((ObjectNode) roots.get(roots.size() - 1)).get("scope");
         scope.putArray("providers").add("PROV-GD");
         scope.put("region", "CN-SZ").put("country", "CN");
-        assertThat(rules.check(tree.toString()).ok()).isTrue();
+        assertThat(rules.check(tree.toString()).ok()).as(() -> String.join(" | ", rules.check(tree.toString()).errors())).isTrue();
         save(tree);
         publish();
     }
@@ -493,9 +524,9 @@ class C6RuleTest {
         assertThat(over.outcome().projectedDailyUsd()).isEqualByComparingTo("10500000");
         assertThat(over.status()).isEqualTo("FAIL");
         assertThat(over.reasons()).containsExactly("LIMIT_DAILY");
-        assertThat(over.outcome().conditions()).hasSize(2);
-        assertThat(over.outcome().conditions().get(1).passed()).isFalse();
-        assertThat(over.outcome().conditions().get(1).failureCode()).isEqualTo("LIMIT_DAILY");
+        assertThat(limitConditions(over.outcome())).hasSize(2);   // 范围条件也逐条回显，这里只看限额条件
+        assertThat(limitConditions(over.outcome()).get(1).passed()).isFalse();
+        assertThat(limitConditions(over.outcome()).get(1).failureCode()).isEqualTo("LIMIT_DAILY");
         assertThat(over.outcome().ruleVersion()).isEqualTo(1);
     }
 
@@ -511,7 +542,7 @@ class C6RuleTest {
     void exactScopeBeatsWildcardAndNeverFallsBack() throws Exception {
         var tree = tree();
         // 通用规则宽松（单笔 900 万），广东精确规则严格（单笔 10 万）
-        ((ObjectNode) tree.get("children").get(11).path("children").get(0)).put("value", "100000");
+        leafOf((JsonNode) tree.get("children").get(11), "transactionAmountUsd").put("value", "100000");
         ArrayNode roots = (ArrayNode) tree.get("children");
         roots.add(rule("C6-GD-ALL", "PROV-GD 通用交易限额", "PROV-GD", "USD", "ALL", "ALL", "9000000", "10000000"));
         save(tree);
@@ -524,6 +555,55 @@ class C6RuleTest {
         assertThat(wildcard.outcome().ruleId()).isEqualTo("C6-GD-ALL");
         assertThat(wildcard.passed()).isTrue();
         assertThat(wildcard.outcome().scope().region()).isEqualTo("ALL");
+    }
+
+    @Test
+    void scopeConditionInTreeSelectsRuleAndCountsForSpecificity() throws Exception {
+        // 两条规则都只留合作方属性；范围用条件树里的范围字段表达
+        var tree = tree();
+        var root = (ObjectNode) tree.get("children").get(0);
+        root.withArray("children").removeAll();
+        root.put("alias", "USD 规则").putObject("scope").putArray("providers").add("PROV-1");
+        ((ObjectNode) root.get("scope")).put("currency", "ALL").put("country", "ALL").put("region", "ALL");
+        ((ObjectNode) root.get("scope")).putArray("bics");
+        ((ObjectNode) root.get("scope")).putArray("charges");
+        ArrayNode children = root.putArray("children");
+        children.add(leaf("txnPaymentCurrency", "USD,HKD", "LIMIT_CONDITION"));
+        ((ObjectNode) children.get(0)).put("operator", "IN");
+        children.add(leaf("txnChargeOption", "SHA", "LIMIT_CONDITION"));
+        ((ObjectNode) children.get(1)).put("operator", "EQ");
+        children.add(leaf("transactionAmountUsd", "500000", "LIMIT_PER_PAYMENT"));
+        ObjectNode region = rule("C6-R-HK", "HK 国家规则", "PROV-1", "ALL", "ALL", "ALL", "9000000", "10000000");
+        region.withArray("children").insert(0, leaf("txnBeneficiaryBankCountry", "HK", "LIMIT_CONDITION"));
+        ((ObjectNode) region.get("children").get(0)).put("operator", "EQ");
+        ((ArrayNode) tree.get("children")).add(region);
+        assertThat(rules.check(tree.toString()).ok()).as(() -> String.join(" | ", rules.check(tree.toString()).errors())).isTrue();
+        save(tree);
+        publish();
+        // USD + SHA 适用「USD 规则」：超单笔限额
+        var usd = rules.simulate(new C6RuleService.SimInput("PROV-1", "USD", null, new BigDecimal("600000"), "US", null, null, "SHA", BigDecimal.ZERO, AT, null));
+        assertThat(usd.outcome().ruleId()).isEqualTo(root.path("ruleId").asText());
+        assertThat(usd.reasons()).containsExactly("LIMIT_PER_PAYMENT");
+        // USD 但扣费方式 OUR：范围条件不成立 → 不选用，没有其他适用规则
+        var our = rules.simulate(new C6RuleService.SimInput("PROV-1", "USD", null, new BigDecimal("600000"), "US", null, null, "OUR", BigDecimal.ZERO, AT, null));
+        assertThat(our.reasons()).containsExactly("LIMIT_CONFIG_MISSING");
+        // 国家精度 4 ＞ 币种 1：HK 国家规则优先
+        var hk = rules.simulate(new C6RuleService.SimInput("PROV-1", "USD", null, new BigDecimal("600000"), "HK", null, null, "SHA", BigDecimal.ZERO, AT, null));
+        assertThat(hk.outcome().ruleId()).isEqualTo("C6-R-HK");
+        assertThat(hk.passed()).isTrue();
+        // 同精度、范围重叠（都是 USD + 合作方 PROV-1）→ 发布拒绝
+        var tree2 = tree();
+        var dup = rule("C6-DUP", "USD 规则 B", "PROV-1", "ALL", "ALL", "ALL", "700000", "10000000");
+        dup.withArray("children").insert(0, leaf("txnPaymentCurrency", "USD", "LIMIT_CONDITION"));
+        ((ObjectNode) dup.withArray("children").get(0)).put("operator", "EQ");
+        ((ArrayNode) tree2.get("children")).add(dup);
+        assertThat(rules.check(tree2.toString()).ok()).as(() -> String.join(" | ", rules.check(tree2.toString()).errors())).isFalse();
+        assertThat(rules.check(tree2.toString()).errors()).anySatisfy(e -> assertThat(e).contains("重叠"));
+        // 格式校验：小写币种 / 不支持的运算符
+        ((ObjectNode) dup.get("children").get(0)).put("value", "usd");
+        assertThat(rules.check(tree2.toString()).errors()).anySatisfy(e -> assertThat(e).contains("三位大写编码"));
+        ((ObjectNode) dup.get("children").get(0)).put("value", "USD").put("operator", "GT");
+        assertThat(rules.check(tree2.toString()).errors()).anySatisfy(e -> assertThat(e).contains("只支持 等于 / 不等于 / 属于"));
     }
 
     @Test
@@ -624,8 +704,8 @@ class C6RuleTest {
     void decimalsAreExactNotFloatingPoint() throws Exception {
         var tree = tree();
         var root = (ObjectNode) tree.get("children").get(0);
-        ((ObjectNode) root.get("children").get(0)).put("value", "0.3");
-        ((ObjectNode) root.get("children").get(1)).put("value", "0.3");
+        leafOf(root, "transactionAmountUsd").put("value", "0.3");
+        leafOf(root, "providerTodayUsedUsd").put("value", "0.3");
         save(tree);
         publish();
         var r = rules.simulate(sim("PROV-T1", new BigDecimal("0.2"), new BigDecimal("0.1"), AT));
@@ -655,7 +735,7 @@ class C6RuleTest {
     void draftAndPublishedAreIsolatedAndReplayUsesVersionByDecisionTime() throws Exception {
         publish(LocalDateTime.of(2026, 11, 1, 0, 0));
         var tree = tree();
-        ((ObjectNode) tree.get("children").get(0).path("children").get(0)).put("value", "500000");   // 草稿：单笔 50 万
+        leafOf(tree.get("children").get(0), "transactionAmountUsd").put("value", "500000");   // 草稿：单笔 50 万
         save(tree);
         assertThat(rules.simulate(sim("PROV-T1", new BigDecimal("1000000"), BigDecimal.ZERO, AT)).passed()).as("草稿不参与执行").isTrue();
         // v2 的生效时间不能早于 v1 的发布时间（否则会改变已发生决策的回放结果），所以定在明天

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.hsg.relay.domain.C6LimitMigration;
 import com.hsg.relay.domain.C6RuleConfig;
@@ -31,11 +32,14 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * C6 交易限额规则（FILTER，不计分）：草稿、发布、生效版本、历史版本、模拟试算、旧限额迁移，以及路由引擎调用的执行器。
- * <p>模型：一个 C6 配置 = 多条「限额规则」。每条规则 = 适用范围（合作方 / 币种 / 受益行国家 / 受益人地区 / 银行 BIC 范围 / 扣费方式）
- * + 一棵 FIELD / GROUP 条件树（复用 C1 编辑器与服务端编译器）。规则之间没有 AND / OR：先按适用范围选出唯一的最优规则，再执行它的条件树。
+ * <p>模型：一个 C6 配置 = 多条「限额规则」。每条规则 = 适用合作方 + 一棵 FIELD / GROUP 条件树（复用 C1 编辑器与服务端编译器）。规则之间没有 AND / OR：
+ * 先按适用范围选出唯一的最优规则，再执行它的条件树。适用范围 = 合作方 + 条件树里的范围条件（交易币种 / 受益行国家 / 受益人地区 / 银行 BIC8 / 扣费方式，
+ * 见 {@link C6LimitFieldResolver#SCOPE_FIELDS}）：范围条件全部成立规则才适用；旧版把币种 / 国家 / 地区 / BIC / 扣费方式存为规则属性（scope），
+ * 执行时同样参与匹配，已发布版本不受影响。
  * <ul>
  *   <li>条件树可自由组合 C6 字段；只有整棵树不匹配才剔除候选，已配置的限额条件保留对应原因码。</li>
- *   <li>适用优先级：精确地区 8 &gt; 精确国家 4 &gt; 指定 BIC 2 &gt; 精确币种 1（ALL 不计分）；同精度且范围重叠的两条规则不能同时启用（发布拒绝）；
+ *   <li>适用优先级：精确地区 8 &gt; 精确国家 4 &gt; 指定 BIC 2 &gt; 精确币种 1（规则属性与范围条件按字段取一次，不重复计分；扣费方式不计分）；
+ *       同精度且范围重叠的两条规则不能同时启用（发布拒绝）；
  *       运行期出现同精度并列按 LIMIT_CONFIG_CONFLICT 阻断，不挑任意一条；选中最优规则后即使超限也不回退到其它规则；</li>
  *   <li>没有适用规则：LIMIT_CONFIG_MISSING 阻断（不默认 PASS）；求值异常：LIMIT_EVALUATION_ERROR 阻断（读取失败不当 0）；</li>
  *   <li>草稿不参与执行；执行只用已发布版本；某一决策时间生效的是「生效时间不晚于它」的最高版本，回放按决策时间取版本。</li>
@@ -358,12 +362,12 @@ public class C6RuleService {
             for (int i = 0; i < set.rules().size(); i++)
                 for (int j = i + 1; j < set.rules().size(); j++) {
                     Rule a = set.rules().get(i), b = set.rules().get(j);
-                    if (!a.enabled() || !b.enabled() || a.scope().specificity() != b.scope().specificity()) continue;
+                    if (!a.enabled() || !b.enabled() || totalSpecificity(a) != totalSpecificity(b)) continue;
                     List<String> shared = new ArrayList<>(a.scope().providers().isEmpty()
                             ? b.scope().providers() : a.scope().providers());
                     if (!b.scope().providers().isEmpty()) shared.retainAll(b.scope().providers());
                     if (a.scope().providers().isEmpty() && b.scope().providers().isEmpty()) shared.add("全部合作方");
-                    if (shared.isEmpty() || !overlap(a.scope(), b.scope())) continue;
+                    if (shared.isEmpty() || !overlap(a, b)) continue;
                     errors.add("规则「" + a.name() + "」与「" + b.name() + "」的匹配范围重叠且精度相同（合作方 " + String.join("/", shared) + "），无法确定优先级；请收窄其中一条的范围");
                 }
         }
@@ -383,13 +387,36 @@ public class C6RuleService {
         return errors;
     }
 
-    private static boolean overlap(Scope a, Scope b) {
-        boolean currency = "ALL".equals(a.currency()) || "ALL".equals(b.currency()) || a.currency().equals(b.currency());
-        boolean country = "ALL".equals(a.country()) || "ALL".equals(b.country()) || a.country().equals(b.country());
-        boolean region = "ALL".equals(a.region()) || "ALL".equals(b.region()) || a.region().equals(b.region());
-        boolean bics = a.bics().isEmpty() || b.bics().isEmpty() || a.bics().stream().anyMatch(b.bics()::contains);
-        boolean charges = a.charges().isEmpty() || b.charges().isEmpty() || a.charges().stream().anyMatch(b.charges()::contains);
-        return currency && country && region && bics && charges;
+    /**
+     * 两条规则的适用范围是否可能同时命中（发布前检查用）。每条规则按范围字段归集允许的取值（旧规则属性 + AND 锚定的等于 / IN 范围条件；
+     * OR 组里的范围条件和「不等于」无法静态判定，按不限处理），某字段两边都有限制且取值不相交 → 不重叠。
+     */
+    private static boolean overlap(Rule a, Rule b) {
+        Map<String, Set<String>> ca = constraints(a), cb = constraints(b);
+        for (String field : C6LimitFieldResolver.SCOPE_FIELDS) {
+            Set<String> x = ca.get(field), y = cb.get(field);
+            if (x != null && y != null && x.stream().noneMatch(y::contains)) return false;
+        }
+        return true;
+    }
+
+    private static Map<String, Set<String>> constraints(Rule r) {
+        Map<String, Set<String>> out = new LinkedHashMap<>();
+        Scope s = r.scope();
+        if (!"ALL".equals(s.currency())) out.put(C6LimitFieldResolver.FIELD_CURRENCY, new HashSet<>(Set.of(s.currency())));
+        if (!"ALL".equals(s.country())) out.put(C6LimitFieldResolver.FIELD_COUNTRY, new HashSet<>(Set.of(s.country())));
+        if (!"ALL".equals(s.region())) out.put(C6LimitFieldResolver.FIELD_REGION, new HashSet<>(Set.of(s.region())));
+        if (!s.bics().isEmpty()) out.put(C6LimitFieldResolver.FIELD_BIC8, new HashSet<>(s.bics()));
+        if (!s.charges().isEmpty()) out.put(C6LimitFieldResolver.FIELD_CHARGE, new HashSet<>(s.charges()));
+        List<JsonNode> leaves = new ArrayList<>();
+        if (r.condition() != null && r.condition().path("children").isArray()) anchored(r.condition(), leaves);
+        for (JsonNode leaf : leaves) {
+            String field = leaf.path("field").asText(""), op = leaf.path("operator").asText("");
+            if (!C6LimitFieldResolver.SCOPE_FIELDS.contains(field) || !"EQ".equals(op) && !"IN".equals(op)) continue;
+            Set<String> values = out.computeIfAbsent(field, k -> new HashSet<>());
+            for (String part : leaf.path("value").asText("").split(",")) if (!part.isBlank()) values.add(part.trim());
+        }
+        return out;
     }
 
     /** 两个强制限额条件（AND 锚定、字段固定、LTE、非负十进制常量）。 */
@@ -400,7 +427,8 @@ public class C6RuleService {
     private List<String> conditionErrors(String who, JsonNode root, boolean forPublish) {
         List<String> errors = new ArrayList<>();
         if (root == null || !root.path("children").isArray()) { errors.add(who + "：缺少条件树"); return errors; }
-        List<JsonNode> leaves = new ArrayList<>();
+        List<JsonNode> leaves = new ArrayList<>(), anchoredLeaves = new ArrayList<>();
+        anchored(root, anchoredLeaves);
         walk(root, n -> {
             if ("FUNCTION".equals(n.path("type").asText()) || n.hasNonNull("functionCode")) errors.add(who + "：C6 限额规则不开放函数条件");
             if (!n.path("children").isArray()) leaves.add(n);
@@ -411,7 +439,8 @@ public class C6RuleService {
             errors.addAll(addErrors(who, leaf, forPublish));
             String code = failureCode(leaf);
             if (!code.isEmpty() && !REASON_CODES.contains(code)) errors.add(who + "：失败原因码 " + code + " 无效");
-            if (C6_LIMIT_FIELDS.contains(field)) {
+            if (C6LimitFieldResolver.SCOPE_FIELDS.contains(field)) errors.addAll(scopeLeafErrors(who, leaf, anchoredLeaves.contains(leaf)));
+            else if (C6_LIMIT_FIELDS.contains(field)) {
                 try {
                     if (new BigDecimal(leaf.path("value").asText("").trim()).signum() < 0)
                         errors.add(who + "：金额条件不能为负数");
@@ -421,6 +450,27 @@ public class C6RuleService {
             }
         }
         return compileErrors(who, root, errors);
+    }
+
+    /** 范围条件（适用范围字段）：只做等值 / 不等 / IN 比较，条件值按字段格式校验（大写编码；IN 为逗号分隔的多个值）。 */
+    private static List<String> scopeLeafErrors(String who, JsonNode leaf, boolean anchored) {
+        List<String> errors = new ArrayList<>();
+        if (!anchored) errors.add(who + "：范围条件只表示「规则是否适用」，须放在 AND 条件组里（不能放在 OR 组里，否则范围成立时整组成立，限额条件会被绕过）");
+        errors.addAll(scopeLeafValueErrors(who, leaf));
+        return errors;
+    }
+
+    private static List<String> scopeLeafValueErrors(String who, JsonNode leaf) {
+        List<String> errors = new ArrayList<>();
+        String field = leaf.path("field").asText(""), op = leaf.path("operator").asText(""), value = leaf.path("value").asText("").trim();
+        if (!List.of("EQ", "NE", "IN").contains(op)) errors.add(who + "：范围条件 " + field + " 只支持 等于 / 不等于 / 属于（IN）");
+        String format = C6LimitFieldResolver.FIELD_CURRENCY.equals(field) ? "[A-Z]{3}" : C6LimitFieldResolver.FIELD_COUNTRY.equals(field) ? "[A-Z]{2}"
+                : C6LimitFieldResolver.FIELD_REGION.equals(field) ? "[A-Z]{2}-[A-Z0-9]{1,3}" : C6LimitFieldResolver.FIELD_BIC8.equals(field) ? "[A-Z]{6}[A-Z0-9]{2}" : "OUR|SHA|BEN";
+        String label = C6LimitFieldResolver.FIELD_CURRENCY.equals(field) ? "交易币种须为三位大写编码" : C6LimitFieldResolver.FIELD_COUNTRY.equals(field) ? "受益行国家须为两位大写编码"
+                : C6LimitFieldResolver.FIELD_REGION.equals(field) ? "受益人地区须为 ISO3166-2 编码（如 CN-GD）" : C6LimitFieldResolver.FIELD_BIC8.equals(field) ? "银行范围须为 BIC8 编码" : "扣费方式须为 OUR / SHA / BEN";
+        String[] parts = "IN".equals(op) ? value.split(",") : new String[]{value};
+        if (value.isEmpty() || Arrays.stream(parts).anyMatch(x -> !x.trim().matches(format))) errors.add(who + "：范围条件 " + field + "：" + label);
+        return errors;
     }
 
     /** 已有明确错误时不再编译（编译器对不适用字段 / 非数字常量的报错不如上面具体）。 */
@@ -575,7 +625,18 @@ public class C6RuleService {
 
     // ---------- 编译 ----------
 
-    private static final Set<String> C6_LIMIT_FIELDS = Set.of(C6LimitFieldResolver.FIELD_AMOUNT, C6LimitFieldResolver.FIELD_TODAY_USED, C6LimitFieldResolver.FIELD_PROJECTED, C6LimitFieldResolver.FIELD_TXN_AMOUNT);
+    private static final Set<String> C6_AMOUNT_FIELDS = Set.of(C6LimitFieldResolver.FIELD_AMOUNT, C6LimitFieldResolver.FIELD_TODAY_USED, C6LimitFieldResolver.FIELD_PROJECTED, C6LimitFieldResolver.FIELD_TXN_AMOUNT);
+    /** 条件树里可用的全部字段：金额字段 + 范围字段。 */
+    private static final Set<String> C6_LIMIT_FIELDS = union(C6_AMOUNT_FIELDS, C6LimitFieldResolver.SCOPE_FIELDS);
+
+    private static Set<String> union(Set<String> a, Set<String> b) {
+        Set<String> out = new HashSet<>(a);
+        out.addAll(b);
+        return Set.copyOf(out);
+    }
+    /** 范围字段及其精度权重（与旧规则属性的精度一致）；扣费方式权重 0，只参与匹配。 */
+    private static final Map<String, Integer> SCOPE_WEIGHT = Map.of(C6LimitFieldResolver.FIELD_REGION, 8, C6LimitFieldResolver.FIELD_COUNTRY, 4,
+            C6LimitFieldResolver.FIELD_BIC8, 2, C6LimitFieldResolver.FIELD_CURRENCY, 1);
     /** 「本笔金额」字段：新配置用 transactionAmountUsd，旧配置用 amountUsd；两者语义相同，识别强制条件时一视同仁。 */
     private static final Set<String> AMOUNT_FIELDS = Set.of(C6LimitFieldResolver.FIELD_AMOUNT, C6LimitFieldResolver.FIELD_TXN_AMOUNT);
     private static final Set<String> REASON_CODES = Set.of(REASON_PER_PAYMENT, REASON_DAILY, REASON_CONDITION);
@@ -683,26 +744,8 @@ public class C6RuleService {
     }
 
     private Outcome doEvaluate(PublishedView version, Txn txn, CommercialMtdService.Snapshot.DailyUsage usage, LocalDateTime decisionTime) {
-        Rule best = null;
-        int bestScore = -1;
-        List<Criterion> bestCriteria = null;
-        for (Rule r : version.rules().rules()) {
-            if (!r.enabled() || (!r.scope().providers().isEmpty() && !r.scope().providers().contains(txn.providerCode()))) continue;
-            List<Criterion> criteria = match(r.scope(), txn);
-            if (criteria.stream().anyMatch(c -> !c.passed())) continue;
-            int score = r.scope().specificity();
-            if (score > bestScore) { best = r; bestScore = score; bestCriteria = criteria; }
-            else if (score == bestScore) {
-                // 并列：已发布版本理论上不会出现（发布校验拒绝）；万一出现按配置冲突阻断，不挑任意一条
-                return failed(REASON_CONFLICT, r.ruleId(), r.name(), r.scope(), version, txn.amountUsd(),
-                        "规则 " + best.ruleId() + " 与 " + r.ruleId() + " 同时适用且精度相同，无法确定优先级", usage);
-            }
-        }
-        if (best == null)
-            return failed(REASON_MISSING, null, null, null, version, txn.amountUsd(),
-                    "合作方 " + txn.providerCode() + " 没有适用于 " + describe(txn) + " 的限额规则，请在 C6 交易限额页面配置并发布", usage);
-        final Rule selected = best;
-        Mandatory m = mandatory(best.condition());
+        if (usage == null || usage.todayUsedUsd() == null)
+            throw new IllegalStateException("当日累计金额未加载，不能按 0 处理");
         Map<String, Object> values = new HashMap<>();   // HashMap 允许空值（受益人地区等未上送时为空）
         values.put("candidate.providerCode", txn.providerCode());
         values.put("transaction.paymentCurrency", txn.paymentCurrency());
@@ -715,14 +758,35 @@ public class C6RuleService {
         context.supply(C6LimitFieldResolver.DAILY_USAGE_KEY, usage);
         Map<String, Object> vars = new HashMap<>();
         vars.put(C6LimitFieldResolver.FIELD_AMOUNT, txn.amountUsd());
-        List<ConditionResult> conditions = new ArrayList<>();
         String cacheKey = "v" + version.version();
-        if (usage == null || usage.todayUsedUsd() == null)
-            throw new IllegalStateException("当日累计金额未加载，不能按 0 处理");
+        Rule best = null;
+        int bestScore = -1;
+        List<Criterion> bestCriteria = null;
+        for (Rule r : version.rules().rules()) {
+            if (!r.enabled() || (!r.scope().providers().isEmpty() && !r.scope().providers().contains(txn.providerCode()))) continue;
+            List<Criterion> criteria = match(r.scope(), txn);
+            if (criteria.stream().anyMatch(c -> !c.passed())) continue;
+            // 条件树里的范围条件：全部成立规则才适用（只保留范围条件的子树单独求值；没有范围条件即适用）
+            JsonNode applicable = applicability(r.condition());
+            if (applicable != null && !leafTruth(applicable, r.ruleId() + ":scope", vars, context, cacheKey)) continue;
+            int score = r.scope().specificity() + specificity(applicable);
+            if (score > bestScore) { best = r; bestScore = score; bestCriteria = criteria; }
+            else if (score == bestScore) {
+                // 并列：已发布版本理论上不会出现（发布校验拒绝）；万一出现按配置冲突阻断，不挑任意一条
+                return failed(REASON_CONFLICT, r.ruleId(), r.name(), r.scope(), version, txn.amountUsd(),
+                        "规则 " + best.ruleId() + " 与 " + r.ruleId() + " 同时适用且精度相同，无法确定优先级", usage);
+            }
+        }
+        if (best == null)
+            return failed(REASON_MISSING, null, null, null, version, txn.amountUsd(),
+                    "合作方 " + txn.providerCode() + " 没有适用于 " + describe(txn) + " 的限额规则，请在 C6 交易限额页面配置并发布", usage);
+        final Rule selected = best;
+        Mandatory m = mandatory(best.condition());
+        List<ConditionResult> conditions = new ArrayList<>();
         collectLeaves(best.condition(), "0", (path, leaf) -> {
             Boolean passed;
             try {
-                passed = expressions.evaluate(compileCached(leaf, cacheKey, selected.ruleId() + ":" + path), vars, context, "C6 交易限额").matched();
+                passed = leafTruth(leaf, selected.ruleId() + ":" + path, vars, context, cacheKey);
             } catch (RuntimeException ex) {
                 throw new IllegalStateException("条件 " + path + "（" + leaf.path("field").asText("") + "）求值失败：" + ex.getMessage(), ex);
             }
@@ -757,6 +821,52 @@ public class C6RuleService {
                 reasons.isEmpty() ? note : note + "；" + String.join("、", reasons));
     }
 
+    private boolean leafTruth(JsonNode node, String path, Map<String, Object> vars, RuleExecutionContext context, String cacheKey) {
+        return expressions.evaluate(compileCached(node, cacheKey, path), vars, context, "C6 交易限额").matched();
+    }
+
+    private static boolean hasScopeLeaf(JsonNode root) {
+        boolean[] found = {false};
+        walk(root, n -> { if (isScopeLeaf(n)) found[0] = true; });
+        return found[0];
+    }
+
+    private static boolean isScopeLeaf(JsonNode node) {
+        return !node.path("children").isArray() && C6LimitFieldResolver.SCOPE_FIELDS.contains(node.path("field").asText(""));
+    }
+
+    /**
+     * 只保留范围条件的子树（用来判断规则是否适用）：没有范围条件的组整组去掉，只剩一个成员的组退化为该成员；
+     * 整棵树没有范围条件时返回 null（规则对这些要素不限）。
+     */
+    static JsonNode applicability(JsonNode node) {
+        if (!node.path("children").isArray()) return isScopeLeaf(node) ? node.deepCopy() : null;
+        ArrayNode kept = new ArrayNode(JsonNodeFactory.instance);
+        for (JsonNode child : node.path("children")) {
+            JsonNode part = applicability(child);
+            if (part != null) kept.add(part);
+        }
+        if (kept.isEmpty()) return null;
+        if (kept.size() == 1) return kept.get(0);
+        ObjectNode out = JsonNodeFactory.instance.objectNode();
+        out.put("type", "GROUP").put("logic", node.path("logic").asText("AND"));
+        out.set("children", kept);
+        return out;
+    }
+
+    /** 规则的匹配精度：规则属性（旧形态）+ 条件树里的范围条件，按字段各计一次。 */
+    private static int totalSpecificity(Rule r) {
+        return r.scope().specificity() + specificity(applicability(r.condition()));
+    }
+
+    /** 范围子树的匹配精度：每个范围字段计一次（地区 8 / 国家 4 / BIC 2 / 币种 1，扣费方式不计分）。 */
+    static int specificity(JsonNode applicable) {
+        if (applicable == null) return 0;
+        Set<String> fields = new HashSet<>();
+        walk(applicable, n -> { if (!n.path("children").isArray()) fields.add(n.path("field").asText("")); });
+        return fields.stream().mapToInt(f -> SCOPE_WEIGHT.getOrDefault(f, 0)).sum();
+    }
+
     private static String pathOf(JsonNode root, JsonNode target) {
         String[] found = {null};
         collectLeaves(root, "0", (path, leaf) -> { if (leaf == target && found[0] == null) found[0] = path; });
@@ -771,6 +881,7 @@ public class C6RuleService {
             return a == null || b == null ? null : a.add(b, MathContext.DECIMAL128).toPlainString();
         }
         String field = leaf.path("field").asText("");
+        if (C6LimitFieldResolver.SCOPE_FIELDS.contains(field)) return C6LimitFieldResolver.scopeValue(field, contextFor(txn));
         if (AMOUNT_FIELDS.contains(field)) return txn.amountUsd().toPlainString();
         if (usage == null || usage.todayUsedUsd() == null) return null;
         return C6LimitFieldResolver.FIELD_TODAY_USED.equals(field) ? usage.todayUsedUsd().toPlainString()
@@ -794,6 +905,17 @@ public class C6RuleService {
             out.add(new OperandValue(field, value == null ? null : value.toPlainString(), fieldLabel(field)));
         }
         return out;
+    }
+
+    /** 展示范围条件实际取值用的最小上下文（只有交易要素，不需要当日累计）。 */
+    private RuleExecutionContext contextFor(Txn txn) {
+        Map<String, Object> values = new HashMap<>();
+        values.put("transaction.paymentCurrency", txn.paymentCurrency());
+        values.put("transaction.beneficiaryBankCountry", txn.beneficiaryBankCountry());
+        values.put("transaction.beneficiaryRegion", txn.beneficiaryRegion());
+        values.put("transaction.beneficiaryBankBic", txn.beneficiaryBankBic());
+        values.put("transaction.chargeOption", txn.chargeOption());
+        return RuleExecutionContext.c6(values, LocalDateTime.now(clock));
     }
 
     private String fieldLabel(String field) {
@@ -926,8 +1048,10 @@ public class C6RuleService {
                 messages.add("覆盖行 #" + i + "（" + r.provider() + " " + r.currency() + "/" + r.country() + "/" + r.region() + "）单笔或每日限额缺失 / 为负，未迁移：" + r.perPaymentUsd() + " / " + r.dailyUsd());
                 continue;
             }
-            Scope scope = new Scope(List.of(r.provider()), "ALL".equals(r.currency()) ? "ALL" : r.currency(), r.country(), r.region(), r.bics(), r.charges());
-            String fingerprint = scope.fingerprint();
+            Scope full = new Scope(List.of(r.provider()), "ALL".equals(r.currency()) ? "ALL" : r.currency(), r.country(), r.region(), r.bics(), r.charges());
+            String fingerprint = full.fingerprint();
+            // 币种 / 国家 / 地区 / 银行 / 扣费方式写进条件树（范围条件），规则属性只留合作方
+            Scope scope = new Scope(full.providers(), "ALL", "ALL", "ALL", List.of(), List.of());
             if (!fingerprints.add(fingerprint)) {
                 duplicates++;
                 messages.add("覆盖行 #" + i + " 与更早的一条覆盖行匹配范围相同（" + r.provider() + " " + r.currency() + "/" + r.country() + "/" + r.region() + "）；旧规则按行号取先出现者，本行不另建规则");
@@ -938,13 +1062,14 @@ public class C6RuleService {
             ObjectNode condition = json.createObjectNode();
             condition.put("type", "GROUP").put("logic", "AND");
             ArrayNode children = condition.putArray("children");
+            scopeLeaves(full).forEach(children::add);
             children.add(limitLeaf(C6LimitFieldResolver.FIELD_TXN_AMOUNT, r.perPaymentUsd(), REASON_PER_PAYMENT));
             children.add(addLeaf(C6LimitFieldResolver.FIELD_TODAY_USED, C6LimitFieldResolver.FIELD_TXN_AMOUNT, r.dailyUsd(), REASON_DAILY));
             ObjectNode source = json.createObjectNode();
             source.put("type", REACH_SOURCE).put("reachIndex", i).put("fingerprint", fingerprint);
             source.set("snapshot", json.valueToTree(r));
             rules.add(new Rule(ruleId, name, r.active(), scope, condition, source));
-            reportRules.add(new MigrationRule(ruleId, name, r.provider(), i, scope, r.perPaymentUsd(), r.dailyUsd(), r.active()));
+            reportRules.add(new MigrationRule(ruleId, name, r.provider(), i, full, r.perPaymentUsd(), r.dailyUsd(), r.active()));
             if (migrations.findByFingerprint(fingerprint).isEmpty())
                 migrations.save(new C6LimitMigration(fingerprint, ruleId, i, r.provider(), write(r), now(), "MIGRATED"));
             else {
@@ -970,6 +1095,25 @@ public class C6RuleService {
         return new MigrationReport(true, "MIGRATED", detail, rules.size(), duplicates, skipped, reportRules, messages, now());
     }
 
+    /**
+     * 旧规则属性里的币种 / 国家 / 地区 / 银行 / 扣费方式 → 范围条件叶子（ALL / 空的不生成；多个 BIC、扣费方式用 IN）。
+     */
+    static List<ObjectNode> scopeLeaves(Scope scope) {
+        List<ObjectNode> out = new ArrayList<>();
+        if (!"ALL".equals(scope.currency())) out.add(scopeLeaf(C6LimitFieldResolver.FIELD_CURRENCY, "EQ", scope.currency()));
+        if (!"ALL".equals(scope.country())) out.add(scopeLeaf(C6LimitFieldResolver.FIELD_COUNTRY, "EQ", scope.country()));
+        if (!"ALL".equals(scope.region())) out.add(scopeLeaf(C6LimitFieldResolver.FIELD_REGION, "EQ", scope.region()));
+        if (!scope.bics().isEmpty()) out.add(scopeLeaf(C6LimitFieldResolver.FIELD_BIC8, scope.bics().size() == 1 ? "EQ" : "IN", String.join(",", scope.bics())));
+        if (!scope.charges().isEmpty()) out.add(scopeLeaf(C6LimitFieldResolver.FIELD_CHARGE, scope.charges().size() == 1 ? "EQ" : "IN", String.join(",", scope.charges())));
+        return out;
+    }
+
+    private static ObjectNode scopeLeaf(String field, String operator, String value) {
+        ObjectNode leaf = JsonNodeFactory.instance.objectNode();
+        leaf.put("type", "FIELD").put("field", field).put("operator", operator).put("value", value).put("failureCode", REASON_CONDITION);
+        return leaf;
+    }
+
     private ObjectNode limitLeaf(String field, BigDecimal limit, String failureCode) {
         ObjectNode leaf = json.createObjectNode();
         leaf.put("type", "FIELD").put("field", field).put("operator", "LTE").put("value", limit.toPlainString()).put("failureCode", failureCode);
@@ -981,7 +1125,8 @@ public class C6RuleService {
      * <ol>
      *   <li>每日限额条件 providerProjectedDailyUsedUsd ≤ 限额 → 加法条件「合作方当日累计 + 本笔交易金额 ≤ 限额」（语义完全相同）；</li>
      *   <li>条件组第一个条件误用了 providerTodayUsedUsd（当日累计）充当单笔限额、且组里没有「本笔金额 ≤ 限额」条件时，
-     *       把该条件改为本笔金额单笔限额，并紧随其后补一条同限额的每日加法条件（组里已有每日条件则不补）。</li>
+     *       把该条件改为本笔金额单笔限额，并紧随其后补一条同限额的每日加法条件（组里已有每日条件则不补）；
+     *   <li>旧规则属性（scope）里的币种 / 国家 / 地区 / 银行 / 扣费方式 → 条件树开头的范围条件（规则属性只留合作方；已发布版本不改，执行时照旧识别）。</li>
      * </ol>
      *
      * @return 被改写的规则数（0 = 草稿已是当前形态，什么都没动）
@@ -1001,6 +1146,8 @@ public class C6RuleService {
             ArrayNode out = copy.putArray("children");
             Mandatory before = mandatory(condition);
             boolean hasPerPayment = before.amountLeaf() != null, hasDaily = before.dailyLeaf() != null;
+            // 旧规则属性里的币种 / 国家 / 地区 / 银行 / 扣费方式 → 条件树开头的范围条件（条件树里已有范围条件时不重复转换）
+            boolean legacyScope = !scopeLeaves(r.scope()).isEmpty() && !hasScopeLeaf(condition);
             boolean firstToday = !children.isEmpty() && !isAdd(children.get(0)) && C6LimitFieldResolver.FIELD_TODAY_USED.equals(children.get(0).path("field").asText());
             boolean touched = false;
             for (JsonNode leaf : children) {
@@ -1020,8 +1167,15 @@ public class C6RuleService {
                 }
                 out.add(leaf.deepCopy());
             }
+            if (legacyScope) {
+                ArrayNode withScope = copy.putArray("children");
+                scopeLeaves(r.scope()).forEach(withScope::add);
+                for (JsonNode leaf : out) withScope.add(leaf);
+                out = withScope;
+                touched = true;
+            }
             if (touched) changed++;
-            upgraded.add(touched ? new Rule(r.ruleId(), r.name(), r.enabled(), r.scope(), copy, r.source()) : r);
+            upgraded.add(touched ? new Rule(r.ruleId(), r.name(), r.enabled(), legacyScope ? new Scope(r.scope().providers(), "ALL", "ALL", "ALL", List.of(), List.of()) : r.scope(), copy, r.source()) : r);
         }
         if (changed == 0) return 0;
         RuleSet next = new RuleSet(RULE_CODE, RULE_TYPE, upgraded);

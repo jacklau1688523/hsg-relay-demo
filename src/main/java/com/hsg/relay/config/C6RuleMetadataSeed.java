@@ -24,7 +24,9 @@ import java.util.List;
  *   <li>字段：本笔美元等价金额登记为 transactionAmountUsd（CONTEXT 作用域，供「当日累计 + 本笔金额」加法条件使用）；
  *       旧字段 amountUsd 仍保留给已有配置（只补「适用规则」里的 C6，不重复建同义字段）；
  *       新增 providerTodayUsedUsd / providerProjectedDailyUsedUsd（CANDIDATE 作用域、DECIMAL、DATA_RESOLVER，
- *       由 {@link C6LimitFieldResolver} 在执行时取数）。匹配范围用的币种 / 国家 / 地区是规则的适用范围属性，不进入条件树，所以不新增字段；</li>
+ *       由 {@link C6LimitFieldResolver} 在执行时取数）；
+ *       适用范围字段 txnPaymentCurrency / txnBeneficiaryBankCountry / txnBeneficiaryRegion / txnBeneficiaryBankBic8 / txnChargeOption（STRING，EQ / NE / IN）：
+ *       规则的币种 / 国家 / 地区 / 银行 / 扣费方式范围写在条件树里（2026-12-02 起不再作为规则属性配置，旧数据自动转换）；</li>
  *   <li>迁移：把旧覆盖行上的限额转成 C6 规则草稿（只在从未发布且草稿未被人工修改时执行；只写草稿，发布由操作员在页面受控进行）。</li>
  * </ol>
  */
@@ -44,6 +46,12 @@ public class C6RuleMetadataSeed {
             resolved(fields, audit, json, C6LimitFieldResolver.FIELD_TODAY_USED, "合作方当日累计金额 USD", "CANDIDATE");
             resolved(fields, audit, json, C6LimitFieldResolver.FIELD_PROJECTED, "合作方当日预计累计金额 USD（旧版派生字段）", "CANDIDATE");
             resolved(fields, audit, json, C6LimitFieldResolver.FIELD_TXN_AMOUNT, "本笔交易美元等价金额", "CONTEXT");
+            // 适用范围字段：规则的交易要素范围写在条件树里（币种 / 国家 / 地区 / 银行 BIC8 / 扣费方式），取自本次评估输入
+            text(fields, audit, json, C6LimitFieldResolver.FIELD_CURRENCY, "交易币种", "USD,HKD,CNY,CNH,AUD,SGD,KRW,EUR,GBP,JPY");
+            text(fields, audit, json, C6LimitFieldResolver.FIELD_COUNTRY, "受益行国家", null);
+            text(fields, audit, json, C6LimitFieldResolver.FIELD_REGION, "受益人地区", null);
+            text(fields, audit, json, C6LimitFieldResolver.FIELD_BIC8, "受益行银行 BIC8", null);
+            text(fields, audit, json, C6LimitFieldResolver.FIELD_CHARGE, "扣费方式", "OUR,SHA,BEN");
             try {
                 c6Rules.upgradeDraft();   // 旧版派生字段条件 → 「当日累计 + 本笔金额」加法条件（只改草稿，不碰已发布版本）
             } catch (RuntimeException ex) {
@@ -72,6 +80,17 @@ public class C6RuleMetadataSeed {
         }
         FieldDefinition field = new FieldDefinition(code, name, "DECIMAL", DECIMAL_OPS, RULE, null);
         field.executionScope = scope;   // 只用引擎已有的 CANDIDATE / CONTEXT 两种作用域
+        field.valueSource = "DATA_RESOLVER";
+        field.resolverCode = C6LimitFieldResolver.RESOLVER_CODE;
+        fields.save(field);
+        audit.save(new RuleAudit("FIELD_METADATA", code, "CREATE", OPERATOR, null, write(json, field)));
+    }
+
+    /** 适用范围字段：STRING / EQ,NE,IN / CONTEXT / 数据解析 c6LimitFieldResolver；values 为可选值清单（空 = 手工填写）。已存在的不覆盖。 */
+    static void text(FieldDefinitionRepository fields, RuleAuditRepository audit, ObjectMapper json, String code, String name, String values) {
+        if (fields.existsById(code)) { ensureAllowed(fields, audit, json, code); return; }
+        FieldDefinition field = new FieldDefinition(code, name, "STRING", "EQ,NE,IN", RULE, values);
+        field.executionScope = "CONTEXT";
         field.valueSource = "DATA_RESOLVER";
         field.resolverCode = C6LimitFieldResolver.RESOLVER_CODE;
         fields.save(field);
