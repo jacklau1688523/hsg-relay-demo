@@ -207,7 +207,7 @@
         <div class="nav indent" onclick="location.href='/c4.html'">C4 头寸资金校验</div>
         <div class="nav indent" onclick="location.href='/c5.html'">C5 速度评分</div>
         <div class="nav indent" onclick="location.href='/c6.html'">C6 交易限额</div>
-        <div class="nav indent sel">C7 综合成本 / 费用</div>
+        <div class="nav indent sel">C7 综合成本评分</div>
         <div class="nav indent" onclick="location.href='/c8.html'">C8 偏好规则</div>
         <div class="nav indent" onclick="location.href='/c9.html'">C9 商业履约</div>
         <div class="nav" onclick="location.href='/routing.html'">▶ Check</div>
@@ -232,6 +232,7 @@
                     为打分项，不剔除候选；手续费按【合作方＋币种＋扣费方式】配置，换汇点差取自外汇窗口。
                 </div>
             </div>
+            <div class="panel" data-check-switch="C7"></div>
             <div class="scorecards">
                 <div class="scorecard"><span>手续费</span><b>固定＋费率×金额，上下限截断</b><span>低于最低取最低，高于最高取最高；电报费与中间行费用取自同一配置行</span>
                 </div>
@@ -398,6 +399,7 @@
         </div>
     </main>
 </div>
+<script src="/check-switch.js"></script>
 <script src="/c7.js"></script>
 </body>
 </html>

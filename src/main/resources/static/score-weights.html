@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>HSG RELAY | 评分权重与路由排序</title>
+    <title>HSG RELAY | 评分权重配置</title>
     <link rel="stylesheet" href="/hsg-style.css">
     <style>
         .scorecards {
@@ -236,7 +236,7 @@
         <div class="nav indent" onclick="location.href='/c4.html'">C4 头寸资金校验</div>
         <div class="nav indent" onclick="location.href='/c5.html'">C5 速度评分</div>
         <div class="nav indent" onclick="location.href='/c6.html'">C6 交易限额</div>
-        <div class="nav indent" onclick="location.href='/c7.html'">C7 综合成本 / 费用</div>
+        <div class="nav indent" onclick="location.href='/c7.html'">C7 综合成本评分</div>
         <div class="nav indent" onclick="location.href='/c8.html'">C8 偏好规则</div>
         <div class="nav indent" onclick="location.href='/c9.html'">C9 商业履约</div>
         <div class="nav" onclick="location.href='/routing.html'">▶ Check</div>
@@ -254,7 +254,7 @@
         </div>
         <div class="content">
             <div class="heading">
-                <h1>评分权重与路由排序</h1>
+                <h1>评分权重配置</h1>
                 <div class="muted">综合评分权重是全局配置（不属于单个合作方），按「交易类型 × 客户层级」维护。路由对通过全部
                     Check 的候选计算综合评分并排序，前三名依次为 Primary、Alternate 1、Alternate 2。
                 </div>
@@ -271,9 +271,9 @@
             </div>
             <div class="tabs">
                 <button class="tab sel" data-tab="config">评分权重配置</button>
-                <button class="tab" data-tab="match">权重匹配模拟</button>
-                <button class="tab" data-tab="rank">路由排序规则</button>
-                <button class="tab" data-tab="versions">配置版本记录</button>
+                <button class="tab" data-tab="match" style="display:none">权重匹配模拟</button>
+                <button class="tab" data-tab="rank" style="display:none">路由排序规则</button>
+                <button class="tab" data-tab="versions" style="display:none">配置版本记录</button>
             </div>
             <div id="pageError" class="err" role="alert"></div>
             <div id="pageMsg" class="notice hidden" role="status"></div>
@@ -334,7 +334,7 @@
             </div>
 
             <!-- 页签二：权重匹配模拟 -->
-            <div id="tabMatch" class="hidden">
+            <div id="tabMatch" class="hidden" style="display:none">
                 <div class="grid">
                     <section>
                         <div class="panel">
@@ -376,7 +376,7 @@
             </div>
 
             <!-- 页签三：排序规则 -->
-            <div id="tabRank" class="hidden">
+            <div id="tabRank" class="hidden" style="display:none">
                 <div class="grid">
                     <section>
                         <div class="panel">
@@ -432,7 +432,7 @@
             </div>
 
             <!-- 页签四：版本记录 -->
-            <div id="tabVersions" class="hidden">
+            <div id="tabVersions" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="rowbetween" style="margin-bottom:12px">
                         <h2 id="versionCount" style="margin:0">配置版本记录</h2>
@@ -479,7 +479,7 @@
                     </div>
                 </div>
             </div>
-            <div class="footer">HSG RELAY · 评分权重与路由排序 · 演示环境</div>
+            <div class="footer">HSG RELAY · 评分权重配置 · 演示环境</div>
         </div>
     </main>
 </div>

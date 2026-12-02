@@ -23,11 +23,13 @@ public class C7Service {
     private final RoutingService routing;
     private final ProviderRepository providers;
     private final FieldDefinitionRepository fieldDefs;
+    private final com.hsg.relay.service.CheckSwitchService checkSwitches;
 
-    public C7Service(RoutingService r, ProviderRepository p, FieldDefinitionRepository fieldDefs) {
+    public C7Service(RoutingService r, ProviderRepository p, FieldDefinitionRepository fieldDefs, com.hsg.relay.service.CheckSwitchService checkSwitches) {
         routing = r;
         providers = p;
         this.fieldDefs = fieldDefs;
+        this.checkSwitches = checkSwitches;
     }
 
     public record FeeRow(int index, Fee fee) {
@@ -137,8 +139,25 @@ public class C7Service {
         return routing.preview(in);
     }
 
+    public static final String SKIPPED = "SKIPPED";
+
+    /** 单合作方试算的备注：C7 校验开关关闭时不计算成本，直接给出说明。 */
+    public static final String SKIPPED_NOTE = "C7 校验开关已关闭：不计算预估成本和 C7 得分。可在 C7 页面重新开启。";
+
     public Simulation simulate(Input in) {
         if (in == null) throw new IllegalArgumentException("模拟请求必填");
+        if (in.providerCode() == null || in.providerCode().trim().isEmpty())
+            throw new IllegalArgumentException("合作方不存在");
+        // C7 校验开关关闭：独立模拟跳过成本计算（与综合路由一致），只回传交易要素和说明
+        if (!checkSwitches.enabled("C7")) {
+            if (!providers.existsById(in.providerCode())) throw new IllegalArgumentException("合作方不存在");
+            if (in.paymentCurrency() == null || in.paymentCurrency().isBlank()) throw new IllegalArgumentException("币种须为三位编码");
+            if (in.amount() == null || in.amount().signum() <= 0) throw new IllegalArgumentException("交易金额必须大于0");
+            var skipped = routing.config();
+            BigDecimal skippedAmount = in.amount().multiply(rate(skipped.config(), in.paymentCurrency()), MC);
+            return new Simulation(skipped.revision(), in.providerCode(), in.paymentCurrency(), skippedAmount.setScale(2, RoundingMode.HALF_UP),
+                    skippedAmount.divide(rate(skipped.config(), "USD"), MC).setScale(2, RoundingMode.HALF_UP), List.of(), SKIPPED_NOTE);
+        }
         if (in.providerCode() == null || !providers.existsById(in.providerCode()))
             throw new IllegalArgumentException("合作方不存在");
         if (in.amount() == null || in.amount().signum() <= 0) throw new IllegalArgumentException("交易金额必须大于0");

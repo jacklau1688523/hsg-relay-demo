@@ -58,6 +58,22 @@ public class RouteTotalScoreCalculator {
         return new Total(unrounded, round2(unrounded));
     }
 
+    /**
+     * C7 校验开关关闭时使用：不计算成本和 C7 得分，总分按剩余三项折算——
+     * (C5×W2 + C8×W3 + C9×W4) ÷ (W2+W3+W4)。三项权重合计为 0 时视为权重配置异常。
+     */
+    public Total calculateWithoutCostChecked(Scores scores, ScoreWeightMatcher.Weights weights, String candidate) {
+        if (scores == null) throw new IllegalStateException("评分数据异常：得分不能为空");
+        int denominator = weights == null ? 0 : weights.speed() + weights.preference() + weights.commercial();
+        if (denominator <= 0)
+            throw new IllegalStateException("评分权重配置异常：C7 已关闭，但 C5 / C8 / C9 权重合计为 0（" + weights + "），无法计算综合评分");
+        BigDecimal weightedSum = requireScore("C5 速度", candidate, scores.c5Speed()).multiply(BigDecimal.valueOf(weights.speed()), MC)
+                .add(requireScore("C8 偏好", candidate, scores.c8Preference()).multiply(BigDecimal.valueOf(weights.preference()), MC))
+                .add(requireScore("C9 商业履约", candidate, scores.c9Commercial()).multiply(BigDecimal.valueOf(weights.commercial()), MC));
+        BigDecimal unrounded = weightedSum.divide(BigDecimal.valueOf(denominator), MC);
+        return new Total(unrounded, round2(unrounded));
+    }
+
     /** 校验四项得分后计算；candidate 仅用于错误信息（如 PROV-A/NONE）。 */
     public Total calculateChecked(Scores scores, ScoreWeightMatcher.Weights weights, String candidate) {
         return calculate(new Scores(

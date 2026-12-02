@@ -468,31 +468,44 @@ public class RoutingService {
         // C7 综合成本评分：硬过滤已全部结束，由 C7 执行器按三阶段调度元数据解析器（成本 → 最低成本聚合 → 得分）。
         // 相对成本只以通过全部硬过滤的合格候选为基准；被剔除的候选只有参考成本，不参与聚合、不评分。
         // C7 不过滤候选，但合格候选的成本计算失败（缺手续费配置、缺汇率等）按执行异常上报，不按 0 成本 / 0 分处理。
-        var c7 = c7Scoring.score(new C7CostMetadataResolver.Inputs(cv.revision(), cfg, now, r.debitCurrency(), r.paymentCurrency(), r.amount(), r.chargeOption(),
-                "HSG 中间汇率（路由配置 v" + cv.revision() + "）"),
-                all.stream().map(c -> new C7CostScoreService.CandidateInput(c.providerCode, c.fxVenue, c.passed, c.fxSpreadBps, c.fxBasis)).toList());
-        Map<String, C7CostScoreService.Scored> c7ByCandidate = new HashMap<>();
-        for (C7CostScoreService.Scored scored : c7.candidates()) c7ByCandidate.put(scored.providerCode() + "/" + scored.fxVenue(), scored);
-        for (Candidate c : all) {
-            C7CostScoreService.Scored scored = c7ByCandidate.get(c.providerCode + "/" + c.fxVenue);
-            c.c7Status = scored.status();
-            c.c7Message = scored.message();
-            c.c7Cost = scored.cost();
-            c.c7Score = scored.score();
-            if (scored.cost() != null) {
-                c.rawCost = scored.cost().estimatedTotalCostHkd();
-                c.estimatedCostHkd = money(c.rawCost);
+        // C7 校验开关关闭：不计算成本、不评分，候选标记 SKIPPED，综合评分按 C5 / C8 / C9 折算（见 RouteRankingService）
+        boolean c7Enabled = checkSwitches.enabled("C7");
+        C7CostScoreService.Summary c7 = null;
+        if (c7Enabled) {
+            c7 = c7Scoring.score(new C7CostMetadataResolver.Inputs(cv.revision(), cfg, now, r.debitCurrency(), r.paymentCurrency(), r.amount(), r.chargeOption(),
+                    "HSG 中间汇率（路由配置 v" + cv.revision() + "）"),
+                    all.stream().map(c -> new C7CostScoreService.CandidateInput(c.providerCode, c.fxVenue, c.passed, c.fxSpreadBps, c.fxBasis)).toList());
+            Map<String, C7CostScoreService.Scored> c7ByCandidate = new HashMap<>();
+            for (C7CostScoreService.Scored scored : c7.candidates()) c7ByCandidate.put(scored.providerCode() + "/" + scored.fxVenue(), scored);
+            for (Candidate c : all) {
+                C7CostScoreService.Scored scored = c7ByCandidate.get(c.providerCode + "/" + c.fxVenue);
+                c.c7Status = scored.status();
+                c.c7Message = scored.message();
+                c.c7Cost = scored.cost();
+                c.c7Score = scored.score();
+                if (scored.cost() != null) {
+                    c.rawCost = scored.cost().estimatedTotalCostHkd();
+                    c.estimatedCostHkd = money(c.rawCost);
+                }
+                // 分数只能来自 CANDIDATE.c7CostScore 的解析结果；不是 SCORED（被剔除）就不写分
+                if (C7CostScoreService.SCORED.equals(scored.status())) c.scores.put("C7", scored.score());
             }
-            // 分数只能来自 CANDIDATE.c7CostScore 的解析结果；不是 SCORED（被剔除）就不写分
-            if (C7CostScoreService.SCORED.equals(scored.status())) c.scores.put("C7", scored.score());
+        } else {
+            for (Candidate c : all) {
+                c.c7Status = "SKIPPED";
+                c.c7Message = "C7 校验开关已关闭：不计算成本、不评分，综合评分按 C5 / C8 / C9 折算";
+            }
+            messages.add("C7 校验开关已关闭：本次决策不计算预估成本和 C7 得分，综合评分 = (C5×W2 + C8×W3 + C9×W4) ÷ (W2+W3+W4)，预估成本不作为排序依据。");
         }
         // 综合评分与排序：按交易类型 + 客户层级从全局权重配置匹配一套权重（P1 → P2 → P3），全部候选用同一个版本计算、按多级条件排序；
         // 没有合格候选时不匹配权重，保持下面的 REFER 原因码不变；没有生效的权重配置或评分数据异常时抛出异常（不默认 0 权重、不按 0 分）
-        var outcome = ranking.rank(r.paymentId(), id, r.paymentType(), r.clientSegment(), valid, now.toLocalDateTime());
+        var outcome = ranking.rank(r.paymentId(), id, r.paymentType(), r.clientSegment(), valid, now.toLocalDateTime(), c7Enabled);
         // 排名 1 → Primary，2 → Alternate 1，3 → Alternate 2；不足三个有多少取多少
         List<Candidate> ordered = outcome.ranked().stream().map(RouteRankingService.Scored::candidate).toList();
         if (!ordered.isEmpty())
-            messages.add("综合评分使用权重 " + RouteRankingService.describe(outcome.match()) + "；排序：总分降序 → 预估成本 HKD 升序 → 起息日升序 → 合作方优先级 → 合作方编码。");
+            messages.add("综合评分使用权重 " + RouteRankingService.describe(outcome.match()) + (c7Enabled
+                    ? "；排序：总分降序 → 预估成本 HKD 升序 → 起息日升序 → 合作方优先级 → 合作方编码。"
+                    : "（C7 已关闭，按 C5 / C8 / C9 三项折算）；排序：总分降序 → 起息日升序 → 合作方优先级 → 合作方编码。"));
         String reason = null;
         if (ordered.isEmpty()) {
             if (fx && all.isEmpty()) reason = "NO_FX_VENUE";

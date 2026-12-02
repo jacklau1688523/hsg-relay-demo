@@ -26,10 +26,11 @@ class CheckSwitchIntegrationTest {
     @Autowired RoutingService routing;
     @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
     @Autowired C10Service c10;
+    @Autowired C7Service c7;
 
     @Test
     void eachSavedSwitchSkipsItsStandaloneSimulation() throws Exception {
-        for (String code : List.of("C1", "C2", "C3", "C4", "C6", "C10")) {
+        for (String code : List.of("C1", "C2", "C3", "C4", "C6", "C7", "C10")) {
             assertThat(controller.get(code).enabled()).isTrue();
             assertThat(controller.save(code, new CheckSwitchController.Input(false)).enabled()).isFalse();
             assertThat(switches.get(code).enabled()).isFalse();
@@ -47,5 +48,42 @@ class CheckSwitchIntegrationTest {
         var result = routing.simulate(json.convertValue(req, RoutingService.Request.class));
         assertThat(result.candidates()).allSatisfy(c -> assertThat(c.checks.stream().filter(x -> x.code().equals("C6")).findFirst().orElseThrow().reasons()).isEmpty());
         assertThat(c10.simulate(new C10Service.Input("USD", "USD", BigDecimal.TEN, null)).status()).isEqualTo("SKIPPED");
+    }
+
+    /** C7 开关关闭：路由链路不计算成本和 C7 得分（候选标记 SKIPPED），综合评分按 C5 / C8 / C9 三项折算；单合作方试算直接返回说明。 */
+    @Test
+    void c7SwitchSkipsCostScoringAndRanksOnTheOtherThreeScores() throws Exception {
+        var req = json.readTree("""
+                {"paymentId":"C7-SWITCH","clientId":"C10002","debitCurrency":"USD","paymentCurrency":"USD","amount":10000,
+                "beneficiaryBankCountry":"US","beneficiaryAddressCountry":"US","beneficiaryBankBic":"CHASUS33","chargeOption":"SHA",
+                "orderingCountry":"HK","clientCountry":"HK","directorUboNationalities":[],"paymentType":"TRADE","clientSegment":"STANDARD"}
+                """);
+        RoutingService.Request request = json.convertValue(req, RoutingService.Request.class);
+        RoutingService.Result before = routing.simulate(request);
+        assertThat(before.c7()).isNotNull();
+        assertThat(before.candidates()).anySatisfy(c -> assertThat(c.c7Status).isEqualTo("SCORED"));
+
+        controller.save("C7", new CheckSwitchController.Input(false));
+        RoutingService.Result after = routing.simulate(request);
+        assertThat(after.c7()).isNull();
+        assertThat(after.candidates()).isNotEmpty().allSatisfy(c -> {
+            assertThat(c.c7Status).isEqualTo(C7Service.SKIPPED);
+            assertThat(c.c7Score).isNull();
+            assertThat(c.c7Cost).isNull();
+            assertThat(c.scores).doesNotContainKey("C7");
+        });
+        // 综合评分照常给出（按 C5 / C8 / C9 折算），且不同于开启时含 C7 的总分
+        assertThat(after.route()).isNotNull();
+        assertThat(after.route().totalScore).isNotNull();
+        assertThat(after.route().totalScore).isNotEqualTo(before.route().totalScore);
+        assertThat(after.messages()).anyMatch(m -> m.contains("C7 校验开关已关闭"));
+        // 单合作方试算：不计算成本，返回说明
+        C7Service.Simulation sim = c7.simulate(new C7Service.Input("PROV-HO", "USD", "USD", BigDecimal.TEN, "SHA", null));
+        assertThat(sim.venues()).isEmpty();
+        assertThat(sim.note()).isEqualTo(C7Service.SKIPPED_NOTE);
+
+        // 重新开启后恢复
+        controller.save("C7", new CheckSwitchController.Input(true));
+        assertThat(routing.simulate(request).c7()).isNotNull();
     }
 }

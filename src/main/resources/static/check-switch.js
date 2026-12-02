@@ -6,7 +6,9 @@
         <label style="display:flex;align-items:center;gap:9px;font-weight:700;cursor:pointer">
             <input id="stageCheckEnabled" type="checkbox" checked style="width:auto">启用 ${code} 校验
         </label><span id="stageCheckStatus" class="muted">正在读取配置…</span>
-    </div><div class="muted" style="margin-top:6px">关闭后，独立模拟与综合路由均跳过 ${code} 过滤；其他校验项保持各自设置。</div>`;
+    </div><div class="muted" style="margin-top:6px">${code === 'C7'
+        ? '关闭后，单合作方试算与综合路由均不计算成本和 C7 得分；综合评分按 C5 / C8 / C9 三项权重折算，预估成本不作为排序依据。其他校验项保持各自设置。'
+        : `关闭后，独立模拟与综合路由均跳过 ${code} 过滤；其他校验项保持各自设置。`}</div>`;
     const checkbox = host.querySelector('#stageCheckEnabled');
     const status = host.querySelector('#stageCheckStatus');
     const url = '/api/check-switches/' + code;

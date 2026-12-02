@@ -9,7 +9,7 @@ import java.util.Set;
 
 @Service
 public class CheckSwitchService {
-    private static final Set<String> CODES = Set.of("C1", "C2", "C3", "C4", "C6", "C10");
+    private static final Set<String> CODES = Set.of("C1", "C2", "C3", "C4", "C6", "C7", "C10");
     private final CheckSwitchRepository repository;
 
     public CheckSwitchService(CheckSwitchRepository repository) {

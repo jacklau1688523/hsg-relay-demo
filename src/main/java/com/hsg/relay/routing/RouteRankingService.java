@@ -49,7 +49,7 @@ public class RouteRankingService {
     /** 多级排序比较器：见类注释。 */
     static final Comparator<RoutingService.Candidate> ORDER = Comparator
             .comparing((RoutingService.Candidate c) -> c.totalScore, Comparator.reverseOrder())
-            .thenComparing(c -> c.estimatedCostHkd)
+            .thenComparing(c -> c.estimatedCostHkd, Comparator.nullsLast(Comparator.naturalOrder()))   // C7 关闭时没有预估成本：排在有成本的候选之后
             .thenComparing(c -> c.valueDate, Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparingInt(c -> c.priority)
             .thenComparing(c -> c.providerCode)
@@ -73,6 +73,14 @@ public class RouteRankingService {
      */
     public Outcome rank(String paymentId, String decisionId, String transactionType, String clientTier,
                         List<RoutingService.Candidate> valid, LocalDateTime decisionTime) {
+        return rank(paymentId, decisionId, transactionType, clientTier, valid, decisionTime, true);
+    }
+
+    /**
+     * c7Enabled=false（C7 校验开关关闭）时候选没有预估成本和 C7 得分：总分按 C5 / C8 / C9 三项权重折算，成本不作为排序依据。
+     */
+    public Outcome rank(String paymentId, String decisionId, String transactionType, String clientTier,
+                        List<RoutingService.Candidate> valid, LocalDateTime decisionTime, boolean c7Enabled) {
         if (valid == null || valid.isEmpty()) return new Outcome(null, List.of());
         ScoreWeightMatcher.Match match = matcher.require(transactionType, clientTier, decisionTime);
         ScoreWeightMatcher.Weights w = match.weights();
@@ -80,9 +88,10 @@ public class RouteRankingService {
         Map<RoutingService.Candidate, RouteTotalScoreCalculator.Total> totals = new LinkedHashMap<>();
         for (RoutingService.Candidate c : valid) {
             String key = c.providerCode + "/" + c.fxVenue;
-            totals.put(c, calculator.calculateChecked(new RouteTotalScoreCalculator.Scores(
-                    c.scores.get("C7"), c.scores.get("C5"), c.scores.get("C8"), c.scores.get("C9")), w, key));
-            if (c.estimatedCostHkd == null || c.valueDate == null)
+            RouteTotalScoreCalculator.Scores scores = new RouteTotalScoreCalculator.Scores(
+                    c.scores.get("C7"), c.scores.get("C5"), c.scores.get("C8"), c.scores.get("C9"));
+            totals.put(c, c7Enabled ? calculator.calculateChecked(scores, w, key) : calculator.calculateWithoutCostChecked(scores, w, key));
+            if ((c7Enabled && c.estimatedCostHkd == null) || c.valueDate == null)
                 throw new IllegalStateException("评分数据异常：" + key + " 缺少预估成本或候选起息日，无法参与排序");
         }
         for (RoutingService.Candidate c : valid) {
@@ -99,13 +108,13 @@ public class RouteRankingService {
             ranked.add(new Scored(c, c.rank, c.role, new RouteTotalScoreCalculator.Total(c.rawScore, c.totalScore)));
         }
         for (Scored s : ranked)
-            audit.save(new RuleAudit(AUDIT_TYPE, decisionId, "SCORE", "system", null, scoringAudit(paymentId, decisionId, transactionType, clientTier, match, s, decisionTime)));
+            audit.save(new RuleAudit(AUDIT_TYPE, decisionId, "SCORE", "system", null, scoringAudit(paymentId, decisionId, transactionType, clientTier, match, s, decisionTime, c7Enabled)));
         return new Outcome(MatchInfo.of(transactionType, clientTier, match), List.copyOf(ranked));
     }
 
     /** 审计内容：权重版本、四项得分、四项权重、总分、排序依据、最终角色；不含客户敏感信息。 */
     private String scoringAudit(String paymentId, String decisionId, String transactionType, String clientTier, ScoreWeightMatcher.Match match,
-                                Scored s, LocalDateTime decisionTime) {
+                                Scored s, LocalDateTime decisionTime, boolean c7Enabled) {
         RoutingService.Candidate c = s.candidate();
         ScoreWeightMatcher.Weights w = match.weights();
         Map<String, Object> row = new LinkedHashMap<>();
@@ -126,6 +135,7 @@ public class RouteRankingService {
         row.put("w2", w.speed());
         row.put("w3", w.preference());
         row.put("w4", w.commercial());
+        row.put("c7Excluded", !c7Enabled);   // C7 校验开关关闭：C7 不参与综合评分，总分按 C5 / C8 / C9 折算
         row.put("totalScore", c.totalScore);
         row.put("totalScoreUnrounded", c.rawScore);
         row.put("estimatedCostHkd", c.estimatedCostHkd);

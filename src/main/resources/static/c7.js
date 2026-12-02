@@ -184,7 +184,7 @@ $('simForm').onsubmit = async e => {
         const r = await api('/c7/simulate', {method: 'POST', body: JSON.stringify(req)});
         const head = `<div class="notice">交易金额折算：${fmt(r.amountHkd)} HKD / ${fmt(r.amountUsd)} USD 等价 · 配置版本 ${r.revision}</div>`;
         $('simResult').className = '';
-        $('simResult').innerHTML = (r.venues.length ? r.venues.map(v => venueBlock(v, r)).join('') : `<div class="venue closed"><header><h3>无可用外汇渠道</h3></header>该货币对没有任何窗口配置，全流程路由返回 REFER <b>NO_FX_VENUE</b>。</div>`) + `<div class="notice">${esc(r.note)}</div>`;
+        $('simResult').innerHTML = (r.venues.length ? r.venues.map(v => venueBlock(v, r)).join('') : r.note && r.note.startsWith('C7 校验开关已关闭') ? `<div class="venue closed"><header><h3>C7 校验已关闭</h3></header>${esc(r.note)}</div>` : `<div class="venue closed"><header><h3>无可用外汇渠道</h3></header>该货币对没有任何窗口配置，全流程路由返回 REFER <b>NO_FX_VENUE</b>。</div>`) + `<div class="notice">${esc(r.note)}</div>`;
     } catch (err) {
         $('simResult').className = 'err';
         $('simResult').textContent = err.message;
@@ -286,7 +286,7 @@ function costRow(c, c7) {
         <tr><td>中间行费用</td><td>${fmt(k.intermediary)} ${esc(k.feeCurrency)}</td><td>× ${esc(k.feeCurrencyHkdRate)}</td><td><b>${m2(k.intermediaryFeeHkd)}</b></td></tr>
         <tr><td>换汇成本</td><td>${k.fxSpreadBps != null && Number(k.fxSpreadBps) > 0 ? `${fmt(k.fxCostBaseHkd)} HKD × ${esc(k.fxSpreadBps)} bps` : '无需换汇'}</td><td>÷ 10000</td><td><b>${m2(k.fxCostHkd)}</b></td></tr>
         </tbody></table>` : '<span class="muted">成本不可用</span>';
-    const status = {SCORED: '<span class="tag ok">合格 · 已评分</span>', NOT_ELIGIBLE: `<span class="tag bad">未通过 ${esc(failed.join(' / ') || '硬过滤')}</span>`, COST_UNAVAILABLE: '<span class="tag bad">未通过 · 成本不可用</span>'}[c.c7Status] || esc(c.c7Status);
+    const status = {SCORED: '<span class="tag ok">合格 · 已评分</span>', NOT_ELIGIBLE: `<span class="tag bad">未通过 ${esc(failed.join(' / ') || '硬过滤')}</span>`, COST_UNAVAILABLE: '<span class="tag bad">未通过 · 成本不可用</span>', SKIPPED: '<span class="tag">已跳过 · C7 校验开关已关闭</span>'}[c.c7Status] || esc(c.c7Status);
     return `<tr class="${eligible ? 'eligible' : 'dropped'}"><td><b>${esc(c.providerCode)}</b><br><span class="muted">渠道 ${esc(VENUE[c.fxVenue] || c.fxVenue)}</span><br>${status}<br><span class="readonly-note">${esc(c.c7Message)}</span></td>
         <td>${fees}<div class="readonly-note" style="margin-top:6px">汇率：${esc(k ? k.rateSource : '—')} · 费币种 ${esc(k ? k.feeCurrency : '—')} → HKD ${esc(k ? k.feeCurrencyHkdRate : '—')} · 配置 v${esc(k ? k.configRevision : '—')}</div></td>
         <td>${k ? esc(k.fxBasis) : '—'}</td>
@@ -296,7 +296,14 @@ function costRow(c, c7) {
 
 function renderChainResult(r) {
     const c7 = r.c7;
-    if (!c7) { $('chainResult').innerHTML = '<div class="err">本次结果没有 C7 汇总。</div>'; return; }
+    if (!c7) {
+        // C7 校验开关关闭：没有 C7 汇总，只展示路由结果和各候选的跳过说明
+        const skipped = r.candidates.some(c => c.c7Status === 'SKIPPED');
+        $('chainResult').innerHTML = (skipped ? `<div class="notice warn">C7 校验开关已关闭：本次决策不计算预估成本和 C7 得分，综合评分按 C5 / C8 / C9 三项权重折算。</div>` : '<div class="err">本次结果没有 C7 汇总。</div>')
+            + (r.route ? `<div class="notice">路由结果 <b>${esc(r.result)}</b>：${esc(r.route.providerCode)}（综合评分 ${esc(r.route.totalScore)}，不含 C7）${r.reasonCode ? ' · ' + esc(r.reasonCode) : ''}</div>` : '')
+            + `<div class="tablewrap"><table class="cost-table"><thead><tr><th>候选 / C7 状态</th><th>四项费用（原币 → HKD）</th><th>HSG 汇率来源 / 点差依据</th><th>总成本</th><th>C7 得分</th></tr></thead><tbody>${r.candidates.map(c => costRow(c, null)).join('')}</tbody></table></div>`;
+        return;
+    }
     fillResultColumn(c7);
     renderMetadata();
     const phaseHtml = c7.phases.map(p => `<div>• ${esc(p)}</div>`).join('');
