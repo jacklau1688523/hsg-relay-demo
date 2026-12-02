@@ -22,9 +22,13 @@ public class C1ConditionService {
         this.json = json;
     }
 
-    public record Input(Boolean enabled, ExpressionService.Node tree, Integer versionNo, Boolean appetiteCheckEnabled) {
+    public record Input(Boolean enabled, ExpressionService.Node tree, Integer versionNo, Boolean appetiteCheckEnabled, Boolean exclusionCheckEnabled) {
         public Input(Boolean enabled, ExpressionService.Node tree, Integer versionNo) {
-            this(enabled, tree, versionNo, null);
+            this(enabled, tree, versionNo, null, null);
+        }
+
+        public Input(Boolean enabled, ExpressionService.Node tree, Integer versionNo, Boolean appetiteCheckEnabled) {
+            this(enabled, tree, versionNo, appetiteCheckEnabled, null);
         }
     }
     /**
@@ -47,6 +51,11 @@ public class C1ConditionService {
 
     public boolean appetiteCheckEnabled() {
         return !Boolean.FALSE.equals(get().appetiteCheckEnabled);
+    }
+
+    /** 客户排除记录校验：默认关闭（升级前保存的配置里没有这一项，保持原行为），页面勾选后才由执行器直接检查。 */
+    public boolean exclusionCheckEnabled() {
+        return Boolean.TRUE.equals(get().exclusionCheckEnabled);
     }
 
     /** 多个根条件组且外层虚拟组没有 logic（页面不再配置根条件组之间的 AND / OR）：各根条件组独立校验、独立求值，不合并。 */
@@ -88,6 +97,7 @@ public class C1ConditionService {
         if (input.versionNo() != null && input.versionNo() != row.versionNo)
             throw new IllegalArgumentException("C1 过滤条件已更新，请刷新后重试");
         if (input.appetiteCheckEnabled() != null) row.appetiteCheckEnabled = input.appetiteCheckEnabled();
+        if (input.exclusionCheckEnabled() != null) row.exclusionCheckEnabled = input.exclusionCheckEnabled();
         if (Boolean.FALSE.equals(input.enabled())) {
             row.conditionJson = null;
         } else {

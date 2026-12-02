@@ -13,5 +13,7 @@ public class C1ConditionConfig {
     public String conditionJson;
     /** null represents the legacy default: partner appetite validation is enabled. */
     public Boolean appetiteCheckEnabled;
+    /** 是否由执行器直接校验合作方详情「客户排除管理」里的有效排除记录；null 代表升级前的配置：不校验（保持原有行为）。 */
+    public Boolean exclusionCheckEnabled;
     public int versionNo = 1;
 }

@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,6 +48,8 @@ class C1ServiceTest {
     ObjectMapper json;
     @Autowired
     C1ConditionService globalConditions;
+    @Autowired
+    com.hsg.relay.repo.ClientExclusionRepository exclusions;
 
     // PROV-HO / PSP / USD / KG 为 CASE_BY_CASE，客户 C10001 有有效审批：命中即 PASS
     private Appetite headOfficePspRule() {
@@ -160,7 +164,8 @@ class C1ServiceTest {
         // 条件不满足：规则不命中，但不是 SKIP（取值已提供，只是不满足）
         var notMatched = service.evaluate(new C1Service.Simulation("C10001", "PROV-HO", "USD", "KG", new BigDecimal("100"), Map.of("testHighRisk", "false", "testRiskScore", "7")));
         assertThat(notMatched.reasonCode()).isEqualTo("APPETITE_NOT_SET");
-        assertThat(notMatched.steps()).noneMatch(step -> step.status().equals("SKIP"));
+        // 「3. 客户排除记录」在开关未开启时固定为 SKIP，不算条件节点的 SKIP
+        assertThat(notMatched.steps()).noneMatch(step -> step.status().equals("SKIP") && !step.step().startsWith("3. 客户排除记录"));
         // 取值与字段类型不符：报错并指出字段
         assertThatThrownBy(() -> service.evaluate(new C1Service.Simulation("C10001", "PROV-HO", "USD", "KG", new BigDecimal("100"), Map.of("testHighRisk", "YES", "testRiskScore", "7"))))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("字段 testHighRisk 的取值只能是 true 或 false：YES");
@@ -212,8 +217,9 @@ class C1ServiceTest {
         assertThat(String.join("\n", appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList()))
                 .contains("C1 模拟计算｜客户 C10001｜候选合作方 PROV-HO")
                 .contains("[PASS] 1. 客户档案")
-                .contains("[PASS] 3. 规则匹配 PSP")
-                .contains("[PASS] 4. 个案审批 PSP")
+                .contains("[SKIP] 3. 客户排除记录")
+                .contains("[PASS] 4. 规则匹配 PSP")
+                .contains("[PASS] 5. 个案审批 PSP")
                 .contains("[结果] PASS｜原因码 PASS")
                 .contains("[结果] FAIL｜原因码 APPETITE_EXCLUDED");
     }
@@ -364,5 +370,40 @@ class C1ServiceTest {
         controller.saveC1Condition(rule.id, new RelayController.C1ConditionUpdate(true,
                 new ExpressionService.Node("AND", List.of(new ExpressionService.Node(null, null, "paymentCurrency", "EQ", "USD")), null, null, null)));
         assertThat(service.evaluate(request).reasonCode()).isEqualTo("PASS");
+    }
+
+    /** 「校验客户排除记录」开关：默认关闭；开启后执行器在全局准入条件之后直接检查合作方详情「客户排除管理」里的有效记录，命中即 CLIENT_EXCLUDED。 */
+    @Test
+    @Transactional
+    void exclusionSwitchChecksClientExclusionRecordsAfterTheGlobalCondition() {
+        var tree = new ExpressionService.Node("AND", List.of(
+                new ExpressionService.Node(null, null, "paymentCurrency", "EQ", "USD")), null, null, null);
+        assertThat(globalConditions.exclusionCheckEnabled()).isFalse();   // 升级前的配置：默认不校验
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Hong_Kong"));
+        exclusions.saveAndFlush(new ClientExclusion("C10001", "PROV-HO", "演示排除", now.minusDays(1), null));
+        var request = new C1Service.Simulation("C10001", "PROV-HO", "USD", "KG", new BigDecimal("100"));
+
+        // 开关关闭：排除记录存在也不检查，步骤里说明未开启
+        var off = service.evaluate(request);
+        assertThat(off.reasonCode()).isEqualTo("PASS");
+        assertThat(off.steps()).anySatisfy(step -> {
+            assertThat(step.step()).isEqualTo("3. 客户排除记录");
+            assertThat(step.status()).isEqualTo("SKIP");
+        });
+
+        // 开关开启：命中有效排除记录 → CLIENT_EXCLUDED；已失效的记录不算
+        // 同时关闭合作方准入规则校验，使结果只取决于排除记录
+        var saved = globalConditions.save(new C1ConditionService.Input(true, tree, null, false, true));
+        assertThat(saved.exclusionCheckEnabled).isTrue();
+        var excluded = service.evaluate(request);
+        assertThat(excluded.reasonCode()).isEqualTo("CLIENT_EXCLUDED");
+        assertThat(excluded.steps()).anySatisfy(step -> {
+            assertThat(step.step()).isEqualTo("失败原因");
+            assertThat(step.detail()).contains("有效排除记录中").contains("排除记录 #");
+        });
+        assertThat(service.evaluate(new C1Service.Simulation("C10002", "PROV-HO", "USD", "KG", new BigDecimal("100"))).reasonCode()).isEqualTo("PASS");
+        var expired = new ClientExclusion("C10003", "PROV-HO", "已过期", now.minusDays(10), now.minusDays(1));
+        exclusions.saveAndFlush(expired);
+        assertThat(service.evaluate(new C1Service.Simulation("C10003", "PROV-HO", "USD", "KG", new BigDecimal("100"))).reasonCode()).isEqualTo("PASS");
     }
 }

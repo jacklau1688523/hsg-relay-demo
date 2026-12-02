@@ -68,6 +68,7 @@ function c1SetEditing(editing){
   // 保存按钮在预览态置灰；编辑态下由加载结果决定
   $('c1SaveButton').disabled=!editing||!c1ConfigLoaded;
   $('c1AppetiteCheckEnabled').disabled=!editing;
+  c1Optional('c1ExclusionCheckEnabled').disabled=!editing;
   // 条件树重绘后按状态统一设置条件区控件的可用性（新增的节点也一样）：进入编辑态时重绘并恢复可用，回到预览态时置灰
   if(editing)c1RenderTree();else c1ApplyPreviewState();
 }
@@ -84,10 +85,10 @@ function c1ApplyPreviewState(){
   // 预览态：条件区里的下拉、输入框和操作按钮全部置灰，展开 / 收起和「格式化」除外
   controls.forEach(el=>{if(el!==c1Optional('c1FormatButton')&&!el.classList.contains('c1-fold')&&!el.closest('.c1-fold-tools'))el.disabled=true;});
 }
-// 当前条件（含准入规则校验开关）是否与已保存的不同
+// 当前条件（含合作方准入规则校验、客户排除记录校验两个开关）是否与已保存的不同
 function c1IsDirty(){
   const saved=c1FromStored(c1Normalize(JSON.parse(JSON.stringify(c1SavedTree()))));
-  return JSON.stringify(saved)!==JSON.stringify(c1ConditionTree)||(!C1H.savedTree&&$('c1AppetiteCheckEnabled').checked!==(c1ConditionConfig?.appetiteCheckEnabled!==false));
+  return JSON.stringify(saved)!==JSON.stringify(c1ConditionTree)||(!C1H.savedTree&&($('c1AppetiteCheckEnabled').checked!==(c1ConditionConfig?.appetiteCheckEnabled!==false)||$('c1ExclusionCheckEnabled').checked!==(c1ConditionConfig?.exclusionCheckEnabled===true)));
 }
 function c1SavedTree(){
   if(C1H.savedTree)return C1H.savedTree();
@@ -99,6 +100,7 @@ function c1RestoreSaved(){
   if(C1H.savedTree){c1InitCondition(JSON.stringify(c1SavedTree()));return;}   // c1InitCondition 只接受 JSON 文本
   c1InitCondition(c1ConditionConfig?.conditionJson||null);
   $('c1AppetiteCheckEnabled').checked=c1ConditionConfig?.appetiteCheckEnabled!==false;
+  $('c1ExclusionCheckEnabled').checked=c1ConditionConfig?.exclusionCheckEnabled===true;
 }
 function c1StartEditing(){
   if(C1H.savedTree){c1SetEditing(true);return;}
@@ -665,7 +667,7 @@ function c1SaveCondition(){
   (async()=>{try{
     const sent=c1ToStored(c1ConditionTree);
     if(C1H.save){await C1H.save(sent);return;}
-    const saved=await api('/c1/condition',{method:'PUT',body:JSON.stringify({enabled:true,tree:sent,versionNo:c1ConditionConfig?.versionNo,appetiteCheckEnabled:$('c1AppetiteCheckEnabled').checked})});
+    const saved=await api('/c1/condition',{method:'PUT',body:JSON.stringify({enabled:true,tree:sent,versionNo:c1ConditionConfig?.versionNo,appetiteCheckEnabled:$('c1AppetiteCheckEnabled').checked,exclusionCheckEnabled:$('c1ExclusionCheckEnabled').checked})});
     // 服务端写回的条件应与提交的一致：运行中的服务若是旧版本（不认识 rootGroups / alias），保存会丢掉根条件组结构，这里明确报出而不是显示成功
     // 服务端回写的是 Node 实体序列化结果（空属性带 null），比较时忽略 null 和键顺序
     const sorted=value=>Array.isArray(value)?value.map(sorted):(value&&typeof value==='object')?Object.fromEntries(Object.keys(value).sort().filter(key=>value[key]!==null).map(key=>[key,sorted(value[key])])):value;
