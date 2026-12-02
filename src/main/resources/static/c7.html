@@ -32,6 +32,32 @@
             color: #708399
         }
 
+        /* ---- 顶部计算过程 ---- */
+        .c7-calc .formula {
+            padding: 9px 12px;
+            border-left: 3px solid #1a56db;
+            background: #f4f8ff;
+            border-radius: 0 6px 6px 0;
+            font-size: 13px;
+            line-height: 1.7
+        }
+
+        .c7-calc ol.steps {
+            margin: 10px 0 0;
+            padding-left: 22px;
+            font-size: 13px;
+            line-height: 1.75
+        }
+
+        .c7-calc ol.steps li {
+            margin: 3px 0
+        }
+
+        .c7-calc ol.steps li::marker {
+            color: #155fbc;
+            font-weight: 700
+        }
+
         .c7-grid {
             display: grid;
             grid-template-columns:minmax(0, 1fr) 400px;
@@ -233,13 +259,18 @@
                 </div>
             </div>
             <div class="panel" data-check-switch="C7"></div>
-            <div class="scorecards">
-                <div class="scorecard"><span>手续费</span><b>固定＋费率×金额，上下限截断</b><span>低于最低取最低，高于最高取最高；电报费与中间行费用取自同一配置行</span>
-                </div>
-                <div class="scorecard"><span>换汇成本</span><b>金额×点差 bps ÷10000</b><span>NONE＝0；TREASURY／PROVIDER 取窗口点差，非工作时段窗口叠加加点</span>
-                </div>
-                <div class="scorecard"><span>得分公式</span><b>100 × 最低成本 ÷ 本候选成本</b><span>剩余候选中最低者得100分；成本为0直接得100分。举例 120 / 150 / 240 → 100 / 80 / 50</span>
-                </div>
+            <div class="panel c7-calc">
+                <h2 style="margin:0 0 10px;font-size:16px">C7.7 计算过程 — 综合成本（打分 0–100）</h2>
+                <div class="muted" style="margin-bottom:8px">数据源：手续费配置、外汇窗口（9.3）、HSG 中间汇率。</div>
+                <div class="formula">预估总成本（港币 HKD）＝ 合作方手续费 ＋ 电报费 ＋ 预估中间行费用 ＋ 换汇成本</div>
+                <ol class="steps">
+                    <li><b>合作方手续费</b>：固定费用 ＋（百分比费率 × 交易金额）；低于最低手续费取最低，高于最高取最高。</li>
+                    <li><b>电报费、预估中间行费用</b>：取自手续费配置行。</li>
+                    <li><b>换汇成本</b>：NONE 无换汇 ＝ 0；TREASURY 资金部：金额 × 资金部点差 bps ÷ 10000；PROVIDER 合作方换汇：金额 × 合作方点差 bps ÷ 10000；若为非工作时段外汇窗口，额外加上非工作时段点差。</li>
+                    <li><b>折算港币</b>：全部项目按 HSG 中间汇率换算港币，保留 2 位小数。</li>
+                </ol>
+                <div class="formula" style="margin-top:10px">成本得分 ＝ 100 ×（剩余候选中最低预估成本 ÷ 当前候选预估成本）；成本为 0 时，得分直接 100。</div>
+                <div class="muted" style="margin-top:6px">举例：预估港币成本 120、150、240 → 得分 100.00、80.00、50.00。</div>
             </div>
             <div class="tabs">
                 <button class="tab sel" data-tab="fees">手续费配置</button>
