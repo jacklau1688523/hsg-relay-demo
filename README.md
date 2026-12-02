@@ -118,6 +118,8 @@ C1 MySQL 数据库，自动更新会增加 `relay_rule_field.value_options` 列�
 模拟页受益行国家下拉含全部 ISO 代码、元数据中心 BOOLEAN 字段勾选 C2 后保存并试算、全流程 Check 的 C2 规则表；桌面与 390 宽度布局正常，无前端 JavaScript
 异常。验证未读写 8080 / 8081 实例的数据库。
 
+2026-12-02（监管规则去掉附加触发条件）：监管路由规则不再有「附加触发条件」（相关判断已挪到 C1 配置），交易落在「交易币种 + 受益行国家」范围内即触发。新增 / 编辑页（`/c2-regulatory-edit.html`）去掉「③ 附加触发条件」区块和条件树编辑器，规则预览改为「交易落在适用范围内即触发」；列表页（`/c2-regulatory.html`）去掉「附加触发条件」列、同名筛选和「附加条件已失效」汇总卡；C2 模拟结果的「监管规则执行过程」不再显示附加条件及其表达式。接口：`POST /api/c2/regulatory-rules` 不再接收 `trigger`，`POST /api/c2/regulatory-rules/compile` 与 `PUT /api/c2/regulatory-rules/{id}/condition` 已删除（405 / 404），规则与 `regulatoryChecks[]` 响应里不再有 `triggerCondition` / `triggerText` / `triggerProblem` / `triggerExpression` / `note`。`relay_regulatory_rule.trigger_condition_json` 列保留（不改表结构、不删历史数据），但不再读写、不参与判定。C2 页的全局附加条件（`/api/c2/condition`）不受影响。以下各节中关于监管规则附加触发条件的描述均为历史记录。
+
 2026-11-24（附加触发条件与菜单位置）：C2 模拟页新增「① 触发条件：按字段库构建」，各页侧边栏的「监管路由规则」入口移到「合作方管理」下方（17 个页面）。全套216项测试通过（新增14项）：
 `C2RegulatoryRuleTest` 新增7项覆盖附加条件收窄规则、缺值按未触发并附说明、失效条件仍触发并报告问题、布尔 / 数字叶子按字段类型比较、九个固定输入不被 `variables`
 覆盖、非法条件 / 未知规则 / 版本过期被拒绝、范围与标签的修改不改动附加条件且可清除；`C2RegulatoryControllerTest` 新增3项覆盖试算按元数据中心校验、保存 / 列表 / 求值 /
@@ -344,18 +346,16 @@ curl -X PUT http://localhost:8080/api/usage \
 
 - `GET /api/c2/fields`：返回 C2 字段库（DB 驱动）
 - `GET /api/c2/capability-tags`：能力标签字典
-- `GET /api/c2/regulatory-rules`：监管规则列表（含 `currency`、`bankCountry`、`legacy`、`conditionText`，以及附加触发条件 `triggerCondition`（条件树）、`triggerText`（摘要）、`triggerProblem`（条件按当前字段库不能执行的原因，可执行时为空）；未配置附加条件时三者均为空）
+- `GET /api/c2/regulatory-rules`：监管规则列表（含 `currency`、`bankCountry`、`legacy`、`conditionText`、`requirement`、`enabled`、有效期等；2026-12-02 起不再返回附加触发条件字段）
 - `GET /api/c2/regulatory-rules/{id}`：单条监管规则（新增 / 编辑页载入），形态同列表项；规则不存在返回 400 + `error`（规则不存在）
 - `GET /api/c2/regulatory-rules/options`：表单下拉项——`currencies`（字段库「交易币种」可选值）、`countries`（ALL + ISO 3166-1，带中文名）、`tags`
-- `POST /api/c2/regulatory-rules`：新增或更新监管规则（按 ruleId），提交 `currency` + `bankCountry`，可带 `versionNo`（与当前版本不一致返回 400）和 `trigger`（附加触发条件，形态见下文）；不带 `trigger` 时不改动已保存的附加触发条件
+- `POST /api/c2/regulatory-rules`：新增或更新监管规则（按 ruleId），提交 `currency` + `bankCountry`、能力标签、有效期等，可带 `versionNo`（与当前版本不一致返回 400）；请求里多余的 `trigger` 字段被忽略
 - `DELETE /api/c2/regulatory-rules/{id}?versionNo=`：删除监管规则
 - `POST /api/c2/regulatory-rules/{id}/toggle`：启用/停用
-- `POST /api/c2/regulatory-rules/compile`：按字段库校验附加触发条件并返回 `{expression}`，不保存；校验失败返回 400 + `error`
-- `PUT /api/c2/regulatory-rules/{id}/condition`：单独保存 / 清除监管规则的附加触发条件（接口保留；页面已改为随规则一并保存），提交 `{enabled, tree, versionNo?}`；`enabled` 缺省或为 `true` 保存 `tree`，`enabled=false` 清除。`versionNo`
   可选，带上时须与规则当前版本一致；返回更新后的规则（`versionNo` +1），规则不存在、条件不合法或版本不一致返回 400
 - `GET /api/c2/restrictions`、`POST /api/c2/restrictions`、`POST /api/c2/restrictions/{id}/toggle`：合作方限制管理
 - `GET /api/c2/providers/{code}/capabilities`、`PUT /api/c2/providers/{code}/capabilities`：合作方标签
-- `POST /api/c2/simulate`：C2 模拟；请求可带 `variables`（附加触发条件字段的取值，字段编码 → 值），以及可选的 `directorNationalities` / `uboNationalities`（董事、UBO
+- `POST /api/c2/simulate`：C2 模拟；请求可带 `variables`（全局附加条件引用字段的取值，字段编码 → 值），以及可选的 `directorNationalities` / `uboNationalities`（董事、UBO
   国籍各自的名单，用于分别判断第 2 项「董事 / UBO 国籍未被限制」的两个叶子；不传或为 `null` 时沿用合并的 `directorUboNationalities`，原有调用方结果不变）。响应在原有字段之外增加 `groups`：按规则组返回的校验过程，8
   项、顺序同「C2 校验顺序与配置来源」，每项 `{order, code, passed, reasonCode, leaves}`，`leaves` 每项 `{field, hit, ruleIds}`——`hit` 为该字段的取值命中本合作方当前有效的同类限制（第 8
   项为监管规则触发且缺少能力标签），`ruleIds` 为命中的限制记录（`C2-RESTRICTION-<id>`）或监管规则。任一项 `passed=false` 即整体 `passed=false`；`hits`、`reasonCode`
@@ -386,8 +386,8 @@ curl -X PUT http://localhost:8080/api/usage \
 }
 ```
 
-新增 / 编辑页提交的请求另带 `trigger`（不带则保持已保存的附加触发条件不变）：`{"enabled": true, "tree": {…}}` 保存条件树（`tree` 形态见下文「附加触发条件」，保存前按字段库校验，不通过返回 400、整条规则不保存）；
-`{"enabled": false}` 清除。规则与附加触发条件一起保存时版本号只加 1。
+监管规则不再有附加触发条件（2026-12-02 下线，见文首更新记录）：交易落在「交易币种 + 受益行国家」范围内即触发。下文各处关于「附加触发条件」「`trigger`」「compile / condition 接口」的描述均为历史记录。
+
 
 **模拟示例：**
 

@@ -78,7 +78,6 @@
                 <div class="actions">
                     <a class="btn secondary" href="/providers.html">← 返回合作方管理</a>
                     <a class="btn secondary" id="detailLink" href="#" style="display:none">查看详情</a>
-                    <a class="btn secondary" id="simulate" href="/routing.html" style="display:none">模拟测试</a>
                 </div>
             </div>
             <div class="err pageerror" id="pageError" role="alert"></div>
@@ -117,13 +116,10 @@
                                         </select></div>
                                         <div class="field"><label for="priority">排序优先级 *（1–99，小值优先）</label><input
                                                 id="priority" type="number" min="1" max="99" value="99" required></div>
-                                        <div class="field"><label for="relationshipOwner">对接负责人（HSG
-                                            用户编码）</label><input id="relationshipOwner" maxlength="64"
-                                                                     placeholder="填写 HSG 用户编码"></div>
-                                        <div class="field"><label for="nostroAccount">HSG 往来账号（LIVE
-                                            时必填）</label><input id="nostroAccount" maxlength="64"></div>
-                                        <div class="field"><label for="glCode">HSG 总账编码（LIVE 时必填）</label><input
-                                                id="glCode" maxlength="64"></div>
+                                        <div class="field"><label for="relationshipOwner">业务人员名称</label><input id="relationshipOwner" maxlength="64"
+                                                                     placeholder="填写业务人员名称"></div>
+                                        <div class="field"><label for="nostroAccount">nostro 账号（LIVE 时必填）</label><input id="nostroAccount" maxlength="64"
+                                                                     placeholder="填写nostro 账号"></div>
                                         <div class="field"><label for="appetiteReviewDate">准入复核提醒日期</label><input
                                                 id="appetiteReviewDate" type="date"></div>
                                     </div>
@@ -148,12 +144,9 @@
                         <div class="panel">
                             <div class="ptitle">上线准备检查</div>
                             <div id="readiness"></div>
-                            <div class="notice warn">保存为 LIVE 前，须具备业务覆盖、手续费、有效准入行、往来账号及总账编码。SWIFT
+                            <div class="notice warn">保存为 LIVE 前，须具备业务覆盖、手续费、有效准入行及 nostro 账号。SWIFT
                                 通道还须填写 BIC。
                             </div>
-                            <div class="actions" style="margin-top:14px"><a href="/" id="c1Link">C1 业务准入 ↗</a><a
-                                    href="/c2.html">C2 合规限制 ↗</a><a href="/c3.html">C3 业务覆盖 ↗</a><a
-                                    href="/routing.html#configPanel">费用参考配置 ↗</a></div>
                         </div>
                         <div class="panel"><h2>准入复核</h2>
                             <div id="reviewInfo" class="notice"></div>

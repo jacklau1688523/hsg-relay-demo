@@ -103,7 +103,7 @@ async function c2Simulate() {
         intermediaryCountry: 'c2SimIntermediaryCountry',
         purpose: 'c2SimPurpose'
     };
-    // 董事、UBO 国籍分别提交，供监管规则的附加触发条件使用；合并字段照旧提交
+    // 董事、UBO 国籍分别提交，供全局附加条件使用；合并字段照旧提交
     const directors = c2$('c2SimDirectorNationalities').value.split(',').map(x => x.trim()).filter(Boolean);
     const ubos = c2$('c2SimUboNationalities').value.split(',').map(x => x.trim()).filter(Boolean);
     const req = {
@@ -114,7 +114,7 @@ async function c2Simulate() {
         variables: {}
     };
     for (const [key, id] of Object.entries(keys)) req[key] = c2$(id).value || null;
-    // 附加触发条件字段的取值：选「（不提供）」或留空的不提交，该字段按「本次没有取值」处理
+    // 附加条件字段的取值：选「（不提供）」或留空的不提交，该字段按「本次没有取值」处理
     for (const field of c2State.fields.filter(f => !c2FixedFields.includes(f.fieldCode))) {
         const value = c2$('c2Var_' + field.fieldCode)?.value.trim();
         if (value) req.variables[field.fieldCode] = value;
@@ -132,14 +132,11 @@ async function c2Simulate() {
         if (res.regulatoryChecks.length) {
             html += '<h2 style="margin:15px 0 8px">监管规则执行过程</h2>';
             html += res.regulatoryChecks.map(r => {
-                // 附加条件编译出了表达式却未触发、也没有缺值 / 失效说明：说明范围已命中，是附加条件本身未命中
-                const miss = r.triggerExpression && !r.triggered && !r.note
-                    ? '交易落在规则范围内，但附加触发条件未命中'
-                    : `条件未命中（本次交易币种 / 受益行国家：${c2Esc(req.paymentCurrency)} / ${c2Esc(req.beneficiaryBankCountry)}）`;
+                const miss = `条件未命中（本次交易币种 / 受益行国家：${c2Esc(req.paymentCurrency)} / ${c2Esc(req.beneficiaryBankCountry)}）`;
                 return `<div class="trace"><b>${c2Esc(r.ruleId)}</b>
  <span class="badge ${r.triggered ? 'pending' : 'pass'}">${r.triggered ? '触发' : '未触发'}</span>
  <div class="muted">${r.triggered ? '缺失标签：' + (r.missingTags.join(', ') || '无') : miss}</div>
- <div class="code" style="margin-top:6px">${c2Esc(r.condition)}</div>${r.triggerCondition ? `<div class="code" style="margin-top:4px">附加触发条件：${c2Esc(r.triggerCondition)}${r.triggerExpression ? `\n表达式：${c2Esc(r.triggerExpression)}` : ''}</div>` : ''}${r.note ? `<div class="c2-note">${c2Esc(r.note)}</div>` : ''}${r.expression ? `<div class="muted" style="margin-top:4px">旧版条件树，按原表达式执行：${c2Esc(r.expression)}</div>` : ''}</div>`;
+ <div class="code" style="margin-top:6px">${c2Esc(r.condition)}</div>${r.expression ? `<div class="muted" style="margin-top:4px">旧版条件树，按原表达式执行：${c2Esc(r.expression)}</div>` : ''}</div>`;
             }).join('');
         }
         c2$('c2SimResult').innerHTML = html;
@@ -202,7 +199,7 @@ function c2AddIsoCountries(id, countries) {
 function c2RenderVariableInputs() {
     const extra = c2State.fields.filter(f => !c2FixedFields.includes(f.fieldCode));
     const kept = Object.fromEntries(extra.map(f => [f.fieldCode, c2$('c2Var_' + f.fieldCode)?.value.trim() || '']));
-    c2$('c2SimVariables').innerHTML = extra.length ? '<div class="c2-subhead">附加触发条件字段（按字段库生成）</div><div class="layout2">' + extra.map(f => {
+    c2$('c2SimVariables').innerHTML = extra.length ? '<div class="c2-subhead">附加条件字段（按字段库生成，供全局附加条件使用）</div><div class="layout2">' + extra.map(f => {
         const id = 'c2Var_' + f.fieldCode, label = `${c2Esc(f.fieldName)} <span class="muted">${c2Esc(f.fieldCode)}</span>`;
         const blank = '<option value="">（不提供）</option>';
         const control = f.dataType === 'BOOLEAN'

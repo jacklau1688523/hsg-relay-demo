@@ -55,8 +55,7 @@
                         <div class="panel">
                             <form id="ruleForm" autocomplete="off">
                                 <div class="layout3">
-                                    <div class="field"><label for="ruleId">规则编码 *（唯一，3–48 位大写字母 / 数字 / _
-                                        / -）</label><input id="ruleId" required maxlength="48" placeholder="REG-002"
+                                    <div class="field"><label for="ruleId" id="ruleIdLabel">规则编码（系统自动生成）</label><input id="ruleId" required maxlength="48"
                                                              pattern="[A-Z0-9_\-]{3,48}"
                                                              title="3–48 位大写字母、数字、下划线或短横线"></div>
                                     <div class="field"><label for="ruleName">规则名称 *（最长140字符）</label><input
@@ -93,29 +92,6 @@
                                 <div class="rule-subhead">② 命中后：候选合作方必须具备的能力标签（须全部具备）</div>
                                 <div class="tag-grid" id="tags"></div>
 
-                                <div class="rule-subhead">③ 附加触发条件（可选）：适用范围内的交易还须满足此条件，规则才触发
-                                </div>
-                                <label class="tagcheck"><input type="checkbox" id="triggerEnabled"
-                                                               onchange="triggerToggled()"> 启用附加触发条件</label>
-                                <div class="fieldhint">不启用时，交易只要落在适用范围内规则即触发。条件按字段库构建（元数据中心里已启用且适用规则含
-                                    C2 的字段），支持嵌套 AND / OR；保存时随规则一起按字段库校验，不通过则整条规则不保存。
-                                </div>
-                                <div id="triggerEditor" class="hidden">
-                                    <div id="triggerTree"></div>
-                                    <div class="actions" style="margin-top:12px">
-                                        <button type="button" class="btn secondary tiny" id="compile">校验并生成表达式
-                                        </button>
-                                        <button type="button" class="btn secondary tiny" id="reloadLibrary"
-                                                title="重新读取元数据中心的 C2 字段和下拉项（新增、停用字段或调整可选值后使用）；编辑中的条件会保留">↻
-                                            刷新字段库
-                                        </button>
-                                    </div>
-                                    <div id="triggerCompiled" class="code" style="margin-top:10px">点击「校验并生成表达式」查看条件对应的表达式</div>
-                                    <div id="triggerStatus" class="notice"></div>
-                                    <div id="triggerError" class="err"></div>
-                                    <div id="triggerGood" class="good"></div>
-                                </div>
-
                                 <div class="err" id="formError" role="alert"></div>
                                 <div class="good" id="formGood" role="status"></div>
                                 <div class="actions" style="margin-top:18px">
@@ -134,10 +110,9 @@
                         <div class="panel">
                             <div class="ptitle">执行说明</div>
                             <p class="muted" style="line-height:1.7">
-                                交易落在适用范围内、且满足附加触发条件时规则触发；候选合作方缺少任一必需能力标签即被剔除，返回
-                                REG_RULE_NOT_MET。规则对所有合作方生效。</p>
                             <p class="muted" style="line-height:1.7">
-                                附加触发条件引用的字段在元数据中心被停用后，条件视为失效：失效期间交易只要落在适用范围内规则即触发（不会放宽）。请在列表的「附加条件已失效」处核对后重新保存。</p>
+                                交易落在适用范围内时规则触发；候选合作方缺少任一必需能力标签即被剔除，返回
+                                REG_RULE_NOT_MET。规则对所有合作方生效。</p>
                             <p class="muted" style="line-height:2.2;margin-top:14px"><a href="/c2.html">C2 合规限制 ↗</a><a
                                     href="/fields.html">元数据中心 ↗</a><a href="/routing.html">C1–C10 Check ↗</a></p>
                         </div>
@@ -148,7 +123,6 @@
         </div>
     </main>
 </div>
-<script src="/operator-labels.js"></script>
 <script src="/c2-regulatory-common.js"></script>
 <script src="/c2-regulatory-edit.js"></script>
 </body>

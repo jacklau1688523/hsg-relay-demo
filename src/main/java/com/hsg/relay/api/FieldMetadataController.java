@@ -165,7 +165,7 @@ public class FieldMetadataController {
         });
         appetites.findAll().forEach(row -> { if (usesField(row.conditionJson, code)) references.add("C1 准入规则 #" + row.id); });
         regulatoryRules.findAll().forEach(row -> {
-            if (usesField(row.conditionJson, code) || usesField(row.triggerConditionJson, code))
+            if (usesField(row.conditionJson, code))
                 references.add("监管路由规则 " + row.ruleId);
         });
         c2Conditions.findById(1L).ifPresent(row -> { if (usesField(row.conditionJson, code)) references.add("C2 全局条件"); });

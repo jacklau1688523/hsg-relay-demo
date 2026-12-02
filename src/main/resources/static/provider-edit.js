@@ -5,25 +5,23 @@ const state = {tags: [], code: null, version: null, checks: []};
 const params = new URLSearchParams(location.search);
 const code = params.get('code');
 
-// 新增时尚无接口返回的 checks：六项都按未通过展示，其中往来账号 / 总账编码 / BIC 随表单实时重算
+// 新增时尚无接口返回的 checks：五项都按未通过展示，其中 nostro 账号 / BIC 随表单实时重算
 function baseChecks() {
-    const labels = ['业务覆盖', '手续费', '业务准入', 'HSG 往来账号', 'HSG 总账编码', 'SWIFT BIC'];
-    const details = ['至少一条启用覆盖行', '至少一条手续费配置', '至少一条当前生效准入行', '状态为 LIVE 时必填', '状态为 LIVE 时必填', 'SWIFT 通道需8或11位 BIC'];
-    return ['reach', 'fee', 'appetite', 'nostro', 'gl', 'bic'].map((key, i) => ({key, label: labels[i], passed: false, detail: details[i]}));
+    const labels = ['业务覆盖', '手续费', '业务准入', 'nostro 账号', 'SWIFT BIC'];
+    const details = ['至少一条启用覆盖行', '至少一条手续费配置', '至少一条当前生效准入行', '状态为 LIVE 时必填', 'SWIFT 通道需8或11位 BIC'];
+    return ['reach', 'fee', 'appetite', 'nostro', 'bic'].map((key, i) => ({key, label: labels[i], passed: false, detail: details[i]}));
 }
 
-// 上线准备检查：编辑时以接口返回的 checks 为底，按表单当前值重算往来账号 / 总账编码 / BIC；同时同步必填项和准入复核提示
+// 上线准备检查：编辑时以接口返回的 checks 为底，按表单当前值重算 nostro 账号 / BIC；同时同步必填项和准入复核提示
 function readiness() {
     const checks = state.checks.map(c => ({...c}));
     for (const c of checks) {
         if (c.key === 'nostro') c.passed = !!$('nostroAccount').value.trim();
-        if (c.key === 'gl') c.passed = !!$('glCode').value.trim();
         if (c.key === 'bic') c.passed = $('channel').value !== 'SWIFT' || /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test($('bic').value.trim());
     }
     renderReadiness(checks);
     $('bic').required = $('channel').value === 'SWIFT';
     $('nostroAccount').required = $('status').value === 'LIVE';
-    $('glCode').required = $('status').value === 'LIVE';
     $('reviewInfo').textContent = reviewText($('appetiteReviewDate').value, $('relationshipOwner').value);
 }
 
@@ -33,7 +31,7 @@ function fill(v = null) {
     state.code = v ? p.code : null;
     state.version = v ? p.version : null;
     state.checks = v ? v.checks : baseChecks();
-    for (const key of ['code', 'name', 'status', 'channel', 'bic', 'nostroAccount', 'glCode', 'relationshipOwner', 'appetiteReviewDate']) $(key).value = p[key] ?? '';
+    for (const key of ['code', 'name', 'status', 'channel', 'bic', 'nostroAccount', 'relationshipOwner', 'appetiteReviewDate']) $(key).value = p[key] ?? '';
     $('code').readOnly = !!v;
     $('providerType').value = type(p);
     $('priority').value = Math.min(99, Math.max(1, p.priority || 99));
@@ -42,10 +40,9 @@ function fill(v = null) {
     $('formTitle').textContent = v ? '编辑合作方' : '新增合作方';
     $('version').textContent = v ? `合作方编码 ${p.code} · 数据版本 ${p.version}` : '编码保存后不可修改';
     document.title = v ? `HSG RELAY | 编辑合作方 · ${p.code}` : 'HSG RELAY | 新增合作方';
-    $('detailLink').style.display = $('simulate').style.display = v ? '' : 'none';
+    $('detailLink').style.display = v ? '' : 'none';
     if (v) {
         $('detailLink').href = `/provider-detail.html?code=${encodeURIComponent(p.code)}`;
-        $('simulate').href = `/routing.html?includeProvider=${encodeURIComponent(p.code)}`;
     }
     $('formError').textContent = '';
     $('formGood').textContent = '';
@@ -80,7 +77,7 @@ async function show() {
     }
 }
 
-for (const key of ['nostroAccount', 'glCode', 'channel', 'status', 'bic', 'relationshipOwner', 'appetiteReviewDate']) $(key).addEventListener('input', readiness);
+for (const key of ['nostroAccount', 'channel', 'status', 'bic', 'relationshipOwner', 'appetiteReviewDate']) $(key).addEventListener('input', readiness);
 
 $('providerForm').onsubmit = async e => {
     e.preventDefault();
@@ -89,7 +86,7 @@ $('providerForm').onsubmit = async e => {
     $('formGood').textContent = '';
     try {
         const inData = {};
-        for (const key of ['code', 'name', 'providerType', 'status', 'channel', 'bic', 'nostroAccount', 'glCode', 'relationshipOwner', 'appetiteReviewDate']) inData[key] = $(key).value.trim() || null;
+        for (const key of ['code', 'name', 'providerType', 'status', 'channel', 'bic', 'nostroAccount', 'relationshipOwner', 'appetiteReviewDate']) inData[key] = $(key).value.trim() || null;
         inData.priority = Number($('priority').value);
         inData.fundingCheckEnabled = $('fundingCheckEnabled').value === 'true';
         inData.capabilityTags = [...document.querySelectorAll('[name="tag"]:checked')].map(c => c.value);

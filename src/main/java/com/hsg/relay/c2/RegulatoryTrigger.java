@@ -7,8 +7,8 @@ import com.hsg.relay.service.ExpressionService;
 import java.util.*;
 
 /**
- * 监管规则的附加触发条件：按字段库构建的条件树，形态与 C1 附加条件相同（条件组 {logic, children}，叶子 {field, operator, value}）。
- * 交易落在规则范围（币种 + 受益行国家）内且满足附加条件时，规则才触发。
+ * C2 全局附加条件：按字段库构建的条件树，形态与 C1 附加条件相同（条件组 {logic, children}，叶子 {field, operator, value}）。
+ * 对所有合作方生效，作为一个独立的规则组参与 C2 判断。（监管规则自身的附加触发条件已下线。）
  */
 final class RegulatoryTrigger {
     private static final Map<String, String> SYMBOL = Map.of("EQ", "=", "NE", "≠", "GT", ">", "GTE", "≥", "LT", "<", "LTE", "≤");

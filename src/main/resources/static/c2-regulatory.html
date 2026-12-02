@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>HSG RELAY | 全局监管路由规则</title>
+    <title>HSG RELAY | 交易能力规则</title>
     <link rel="stylesheet" href="/hsg-style.css">
     <link rel="stylesheet" href="/c2-regulatory.css">
 </head>
@@ -39,7 +39,7 @@
         </div>
         <div class="content">
             <div class="toplinks"><a href="/c2.html">C2 合规限制模拟</a></div>
-            <div class="heading"><h1>全局监管路由规则</h1>
+            <div class="heading"><h1>交易能力规则</h1>
                 <div class="muted">规则对所有合作方生效，按「交易币种 + 受益行国家」圈定交易，可另配附加触发条件（范围内的交易还须满足该条件，规则才触发）。命中的交易，候选合作方必须具备要求的全部能力标签，否则剔除并返回
                     REG_RULE_NOT_MET。新增、修改、启停或删除都会影响全部合作方的 C2 结果，保存后可在「C2 合规限制」页模拟验证。
                 </div>
@@ -62,12 +62,6 @@
                         <option value="true">启用</option>
                         <option value="false">停用</option>
                     </select></div>
-                    <div class="field"><label for="filterTrigger">附加触发条件</label><select id="filterTrigger">
-                        <option value="">全部规则</option>
-                        <option value="with">有附加条件</option>
-                        <option value="without">无附加条件</option>
-                        <option value="stale">附加条件已失效</option>
-                    </select></div>
                     <button class="btn" id="query">查询</button>
                 </div>
                 <div class="tablewrap" style="margin-top:16px">
@@ -76,7 +70,6 @@
                         <tr>
                             <th>规则编码 / 名称</th>
                             <th title="交易币种 + 受益行国家">适用范围</th>
-                            <th>附加触发条件</th>
                             <th>必需能力标签</th>
                             <th>有效期（HKT）</th>
                             <th>状态</th>
@@ -90,7 +83,7 @@
                 <div class="err" id="pageError" role="alert"></div>
                 <div class="good" id="pageNote" role="status"></div>
             </div>
-            <div class="footer">HSG RELAY · 全局监管路由规则 · 非生产环境</div>
+            <div class="footer">HSG RELAY · 交易能力规则 · 非生产环境</div>
         </div>
     </main>
 </div>

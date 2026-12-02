@@ -81,8 +81,7 @@ public class ProviderManagementService {
                 new Check("reach", "业务覆盖", cfg.reaches().stream().anyMatch(r -> r.provider().equals(p.code) && r.active()), "至少一条启用覆盖行"),
                 new Check("fee", "手续费", cfg.fees().stream().anyMatch(f -> f.provider().equals(p.code)), "至少一条手续费配置"),
                 new Check("appetite", "业务准入", appetites.findAll().stream().anyMatch(a -> a.providerCode.equals(p.code) && a.enabled && a.effectiveFrom != null && !now.isBefore(a.effectiveFrom) && (a.effectiveTo == null || now.isBefore(a.effectiveTo))), "至少一条当前生效的准入行"),
-                new Check("nostro", "HSG 往来账号", !blank(p.nostroAccount), "状态为 LIVE 时必填"),
-                new Check("gl", "HSG 总账编码", !blank(p.glCode), "状态为 LIVE 时必填"),
+                new Check("nostro", "nostro 账号", !blank(p.nostroAccount), "状态为 LIVE 时必填"),
                 new Check("bic", "SWIFT BIC", !"SWIFT".equals(p.channel) || validBic(p.bic), "SWIFT 通道需8或11位 BIC"));
     }
 
@@ -171,8 +170,8 @@ public class ProviderManagementService {
         p.priority = in.priority();
         p.bic = bic;
         p.nostroAccount = optional(in.nostroAccount(), 64, "往来账号");
-        p.glCode = optional(in.glCode(), 64, "总账编码");
-        p.relationshipOwner = optional(in.relationshipOwner(), 64, "负责人用户编码");
+        // 总账编码已从编辑页去掉，不再参与上线检查，也不再由表单覆盖（库里已有的值原样保留）
+        p.relationshipOwner = optional(in.relationshipOwner(), 64, "业务人员名称");
         p.appetiteReviewDate = in.appetiteReviewDate();
         if ("LIVE".equals(p.status)) {
             List<String> missing = checks(p).stream().filter(x -> !x.passed()).map(Check::label).toList();
