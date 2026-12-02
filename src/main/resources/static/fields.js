@@ -7,7 +7,10 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
     '"': '&quot;',
     "'": '&#39;'
 }[ch]));
-const rules = Array.from({length: 10}, (_, i) => `C${i + 1}`);
+// 页面只提供 C1–C9：C10 不在下拉、勾选和标签里展示；库里已有配置里的 C10 在保存时原样保留（去掉会让 C10 专用字段无法保存）。
+const rules = Array.from({length: 9}, (_, i) => `C${i + 1}`);
+const shownRules = list => list.filter(r => r !== 'C10');
+const withRetainedC10 = (selected, before) => before.includes('C10') && !selected.includes('C10') ? [...selected, 'C10'] : selected;
 // 比较运算符的显示文案统一取自 operator-labels.js（字段清单、允许运算符勾选和条件编辑器共用；保存的仍是枚举编码）
 const opNames = OPERATOR_LABELS;
 const allowedByType = {
@@ -77,7 +80,7 @@ function renderCatalog() {
     const query = $('fieldSearch').value.trim().toLowerCase(), rule = $('ruleFilter').value,
         status = $('statusFilter').value;
     const shown = fields.filter(f => (!rule || split(f.allowedRules).includes(rule)) && (!status || (status === 'on') === f.enabled) && (!query || [f.fieldName, f.fieldCode, f.dataType, f.valueOptions, f.functionCode].join(' ').toLowerCase().includes(query)));
-    $('fieldRows').innerHTML = shown.map(f => `<tr><td><strong>${esc(f.fieldName)}</strong><br><span class="meta-code mono">${esc(f.fieldCode)}</span></td><td><span class="meta-tag">${esc(f.dataType)}</span></td><td><div class="meta-tags">${split(f.allowedRules).map(r => `<span class="meta-tag">${esc(r)}</span>`).join('')}</div></td><td>${split(f.allowedOperators).map(op => esc(operatorLabel(op))).join(' · ')}</td><td>${sourceCell(f)}</td><td class="mono">${esc(f.valueOptions || '—')}</td><td>${f.enabled ? '<span class="pass badge">启用</span>' : '<span class="pending badge">停用</span>'}</td><td><div class="actions"><button type="button" class="btn secondary tiny" data-edit="${esc(f.fieldCode)}">编辑</button><button type="button" class="btn secondary tiny" data-toggle="${esc(f.fieldCode)}">${f.enabled ? '停用' : '启用'}</button><button type="button" class="btn secondary tiny" data-delete="${esc(f.fieldCode)}">删除</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="meta-empty">没有匹配的字段</td></tr>';
+    $('fieldRows').innerHTML = shown.map(f => `<tr><td><strong>${esc(f.fieldName)}</strong><br><span class="meta-code mono">${esc(f.fieldCode)}</span></td><td><span class="meta-tag">${esc(f.dataType)}</span></td><td><div class="meta-tags">${shownRules(split(f.allowedRules)).map(r => `<span class="meta-tag">${esc(r)}</span>`).join('')}</div></td><td>${split(f.allowedOperators).map(op => esc(operatorLabel(op))).join(' · ')}</td><td>${sourceCell(f)}</td><td class="mono">${esc(f.valueOptions || '—')}</td><td>${f.enabled ? '<span class="pass badge">启用</span>' : '<span class="pending badge">停用</span>'}</td><td><div class="actions"><button type="button" class="btn secondary tiny" data-edit="${esc(f.fieldCode)}">编辑</button><button type="button" class="btn secondary tiny" data-toggle="${esc(f.fieldCode)}">${f.enabled ? '停用' : '启用'}</button><button type="button" class="btn secondary tiny" data-delete="${esc(f.fieldCode)}">删除</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="meta-empty">没有匹配的字段</td></tr>';
 }
 
 function renderChecks(container, options, selected) {
@@ -236,7 +239,7 @@ async function saveField(event) {
         fieldName: $('editName').value.trim(),
         dataType: $('editType').value,
         allowedOperators: checked('editOperators').join(','),
-        allowedRules: checked('editRules').join(','),
+        allowedRules: withRetainedC10(checked('editRules'), split(selectedField(editingCode)?.allowedRules || '')).join(','),
         valueOptions: $('editOptions').disabled ? '' : $('editOptions').value.trim(),
         enabled: $('editEnabled').checked,
         // 取值来源随每次保存显式提交：REQUEST 请求输入 / FUNCTION 函数计算（须指定函数）/ DATA_RESOLVER 数据解析（须指定解析器）

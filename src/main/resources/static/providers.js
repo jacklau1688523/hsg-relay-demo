@@ -11,7 +11,7 @@ const IMPACT_LABELS = [
     ['reaches', 'C3 业务覆盖', '行'],
     ['balances', 'C4 往来账余额', '行'],
     ['fees', 'C7 手续费', '行'],
-    ['fxWindows', 'C10 外汇窗口', '行'],
+    ['fxWindows', '外汇窗口', '行'],
     ['preferences', 'C8 偏好规则', '行'],
     ['agreements', 'C9 履约协议', '行']
 ];

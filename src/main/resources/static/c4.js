@@ -59,7 +59,7 @@ $('simForm').onsubmit = async e => {
         let verdict;
         if (r.status === 'NO_FX_VENUE') verdict = '<div class="verdict fail"><span>C4 结果</span><b>NO_FX_VENUE</b><small>没有任何外汇渠道配置该货币对窗口：全流程路由不生成候选，C4 不适用，返回 REFER NO_FX_VENUE</small></div>';
         else if (r.status !== 'PASS') verdict = '<div class="verdict fail"><span>C4 结果</span><b>FUNDING_SHORTFALL</b><small>全部渠道可用头寸不足，该合作方候选被剔除；全流程中全部候选仅因 C4 失败时返回 REFER FUNDING_SHORTFALL——运营审核环节，资金部确认补头寸后，运营可人工选用该合作方（示例 6b）</small></div>';
-        else verdict = `<div class="verdict"><span>C4 结果</span><b>PASS</b><small>${r.fundingCheckEnabled ? '至少一个渠道可用头寸充足，候选保留进入 C6 / C10 过滤与后续打分' : '资金校验开关 OFF：直接通过，账户与头寸数值仅供参考（后补头寸的合作方，资金由资金部在出款前补足）'}</small></div>`;
+        else verdict = `<div class="verdict"><span>C4 结果</span><b>PASS</b><small>${r.fundingCheckEnabled ? '至少一个渠道可用头寸充足，候选保留进入 C6 过滤与后续打分' : '资金校验开关 OFF：直接通过，账户与头寸数值仅供参考（后补头寸的合作方，资金由资金部在出款前补足）'}</small></div>`;
         $('simResult').className = '';
         $('simResult').innerHTML = verdict + r.venues.map(venueBlock).join('') + `<div class="notice">${esc(r.note)} · 配置版本 ${r.revision}</div>`;
     } catch (err) {

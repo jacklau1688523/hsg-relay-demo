@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>HSG RELAY | C1–C10 全流程 Check</title>
+    <title>HSG RELAY | C1–C9 全流程 Check</title>
     <link rel="stylesheet" href="/hsg-style.css">
     <style>
         .check-grid {
@@ -127,8 +127,8 @@
             <div style="font-size:12px;font-weight:400">演示环境 · HKT &nbsp; ◉ routing.demo</div>
         </div>
         <div class="content">
-            <div class="heading"><h1>C1–C10 全流程 Check</h1>
-                <div class="muted">一笔交易完整走一遍路由引擎：生成候选 → C1–C10 全部过滤器校验 → 综合评分 →
+            <div class="heading"><h1>C1–C9 全流程 Check</h1>
+                <div class="muted">一笔交易完整走一遍路由引擎：生成候选 → C1–C9 全部过滤器校验 → 综合评分 →
                     主路由及备选。当前为模拟模式，试算不占用资金或限额；所有结果均需运营审核。
                 </div>
             </div>
@@ -138,7 +138,7 @@
                         <div class="ptitle">交易信息</div>
                         <form id="routeForm">
                             <div class="layout2" id="fields"></div>
-                            <button class="btn" id="run" type="submit" style="width:100%;margin-top:14px">▶ 执行 C1–C10
+                            <button class="btn" id="run" type="submit" style="width:100%;margin-top:14px">▶ 执行 C1–C9
                                 Check
                             </button>
                         </form>
@@ -153,16 +153,16 @@
                         <p class="muted">填写交易后执行试算，查看每个候选的过滤结果、评分和排名。</p></div>
                     <div class="panel">
                         <div class="ptitle">C1 / C2 规则查看（只读）</div>
-                        <p class="muted">Check 时实时读取以下规则（独立于右侧 C3–C10 参考配置维护）；试算结果里候选的 C1 /
+                        <p class="muted">Check 时实时读取以下规则（独立于右侧 C3–C9 参考配置维护）；试算结果里候选的 C1 /
                             C2 行即按这些规则判定。维护请到对应页面。</p>
                         <div id="rulesSummary" class="rules-view" style="margin-top:8px"><p class="muted">加载中…</p>
                         </div>
                     </div>
                     <div class="panel">
                         <details id="configPanel">
-                            <summary>参考配置 · C3–C10</summary>
+                            <summary>参考配置 · C3–C9</summary>
                             <p class="muted">C1 准入规则与 C2 合规规则<b>不在此配置内</b>：分别由首页（C1 业务准入）和 C2
-                                页面独立维护，Check 时实时读取。本面板为 C3–C10
+                                页面独立维护，Check 时实时读取。本面板为 C3–C9
                                 共享的参考配置：配置覆盖、余额及已占用金额、手续费、外汇窗口、偏好、月度目标、评分权重、累计金额及节假日。金额按配置币种计价，限额及月度金额目标使用美元等价。汇率为1单位币种折合港币，费率为小数。保存后下一次试算生效。初始配置为演示值；节假日需维护。
                             </p><textarea id="config" aria-label="路由参考配置 JSON" spellcheck="false"></textarea>
                             <div class="actions" style="margin-top:10px">
@@ -173,7 +173,7 @@
                     </div>
                 </aside>
             </div>
-            <div class="footer">HSG RELAY · C1–C10 全流程 Check · 演示环境</div>
+            <div class="footer">HSG RELAY · C1–C9 全流程 Check · 演示环境</div>
         </div>
     </main>
 </div>

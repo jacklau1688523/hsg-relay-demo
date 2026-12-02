@@ -385,7 +385,7 @@
                         </div>
                         <div class="chain" id="chain"></div>
                         <div class="notice">阶段顺序由 C7 执行器调度：第一阶段 CANDIDATE_COST 逐个候选算成本 → 第二阶段 CONTEXT_AGGREGATE（聚合屏障：全部合格候选成本完成后，每次决策只聚合一次）→
-                            第三阶段 CANDIDATE_SCORE 逐个合格候选用同一个最低成本算分。被 C1 / C2 / C3 / C4 / C6 / C10 剔除的候选不进入成本集合、不评分；C7 本身不剔除候选。
+                            第三阶段 CANDIDATE_SCORE 逐个合格候选用同一个最低成本算分。被 C1 / C2 / C3 / C4 / C6 剔除的候选不进入成本集合、不评分；C7 本身不剔除候选。
                         </div>
                     </div>
                     <div class="panel">
@@ -398,7 +398,7 @@
                         </div>
                     </div>
                     <div class="panel">
-                        <div class="rulebar"><h2 style="margin:0">全链路模拟试算（只读）</h2><span class="muted">走真实路由链路 C1–C10 ＋ C7 元数据计算链路，不保存决策记录、不修改配置</span></div>
+                        <div class="rulebar"><h2 style="margin:0">全链路模拟试算（只读）</h2><span class="muted">走真实路由链路 C1–C9 ＋ C7 元数据计算链路，不保存决策记录、不修改配置</span></div>
                         <form id="chainForm">
                             <div class="layout2">
                                 <div class="field"><label for="chClient">客户编号 *</label><input id="chClient" value="C10002" required></div>
