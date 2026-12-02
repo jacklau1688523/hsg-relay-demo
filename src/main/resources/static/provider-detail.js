@@ -279,15 +279,15 @@ function renderReaches(data) {
     reachListing = data;
     const rows = data.rows.filter(item => item.reach.provider === code);
     $('reachesView').innerHTML = `<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 业务覆盖</h2><div class="muted">配置版本 ${data.revision} · ${rows.length} 条覆盖行</div></div><button type="button" class="btn" data-reach-new>＋ 新增覆盖行</button></div>`
-      + `<div class="tablewrap"><table><thead><tr><th>行号</th><th>币种</th><th>国家 / 地区</th><th>银行范围</th><th>扣费方式</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows.map(({index,reach:r})=>`<tr><td>#${index+1}</td><td>${esc(r.currency)}</td><td>${esc(r.country)} / ${esc(r.region)}</td><td>${r.bics.length?`LIST<br>${esc(r.bics.join(', '))}`:'ALL'}</td><td>${esc(r.charges.join(' / '))}</td><td><span class="badge ${r.enabled===false?'pending':'pass'}">${r.enabled===false?'停用':'启用'}</span></td><td><button type="button" class="btn secondary tiny" data-reach-edit="${index}">编辑</button> <button type="button" class="btn secondary tiny" data-reach-toggle="${index}">${r.enabled===false?'启用':'停用'}</button> <button type="button" class="btn secondary tiny" data-reach-delete="${index}">删除</button></td></tr>`).join('')||'<tr><td colspan="7">该合作方暂无覆盖行。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">地区填 ALL 可匹配未提供地区的交易；银行范围选 LIST 时须填写 BIC 前 8 位。C3 按地区、国家、银行范围选取最精确行。截单时间在本详情页维护，节假日在数据中心的“日历”页面维护；交易限额已在 C6 页面按条件规则独立配置。</div><div id="reachPageGood" class="good" role="status">${esc(reachGood)}</div><div id="reachPageError" class="err" role="alert"></div><div id="reachFormPanel"></div>`;
+      + `<div class="tablewrap"><table><thead><tr><th>行号</th><th>币种</th><th>国家</th><th>银行范围</th><th>扣费方式</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows.map(({index,reach:r})=>`<tr><td>#${index+1}</td><td>${esc(r.currency)}</td><td>${esc(r.country)}</td><td>${r.bics.length?`LIST<br>${esc(r.bics.join(', '))}`:'ALL'}</td><td>${esc(r.charges.join(' / '))}</td><td><span class="badge ${r.enabled===false?'pending':'pass'}">${r.enabled===false?'停用':'启用'}</span></td><td><button type="button" class="btn secondary tiny" data-reach-edit="${index}">编辑</button> <button type="button" class="btn secondary tiny" data-reach-toggle="${index}">${r.enabled===false?'启用':'停用'}</button> <button type="button" class="btn secondary tiny" data-reach-delete="${index}">删除</button></td></tr>`).join('')||'<tr><td colspan="7">该合作方暂无覆盖行。</td></tr>'}</tbody></table></div>`
+      + `<div class="notice">银行范围选 LIST 时须填写 BIC 前 8 位。C3 按国家、银行范围选取最精确行。截单时间在本详情页维护，节假日在数据中心的“日历”页面维护；交易限额已在 C6 页面按条件规则独立配置。</div><div id="reachPageGood" class="good" role="status">${esc(reachGood)}</div><div id="reachPageError" class="err" role="alert"></div><div id="reachFormPanel"></div>`;
     prepareTabEditor('reachesView', 'reachFormPanel', '业务覆盖');
 }
 function renderReachForm(entry = null) {
     const r = entry?.reach;
     const currencies = [...new Set([...(reachListing?.currencies || []), r?.currency])].filter(Boolean).sort();
     $('reachFormPanel').dataset.index = entry?.index ?? '';
-    $('reachFormPanel').innerHTML = `<form id="providerReachForm" class="panel" style="background:#f8fbff" novalidate><h2 style="margin:0 0 12px">${r?'编辑':'新增'}业务覆盖 · ${esc(code)}</h2><div class="layout3"><div class="field"><label>交易币种 *</label><select name="currency" required>${currencies.map(c=>`<option value="${esc(c)}"${c===(r?.currency||'USD')?' selected':''}>${esc(c)}</option>`).join('')}</select></div><div class="field"><label>受益行国家 *</label><input name="country" value="${esc(r?.country||'ALL')}" maxlength="3" required></div><div class="field"><label>受益人地区 *</label><input name="region" value="${esc(r?.region||'ALL')}" maxlength="6" required></div><div class="field"><label>银行范围 *</label><select name="bankScope"><option value="ALL"${r?.bics?.length?'':' selected'}>ALL · 全部银行</option><option value="LIST"${r?.bics?.length?' selected':''}>LIST · 指定 BIC8</option></select></div><div class="field"><label>状态</label><select name="enabled"><option value="true"${r?.enabled===false?'':' selected'}>启用</option><option value="false"${r?.enabled===false?' selected':''}>停用</option></select></div></div><div class="field" style="margin-top:12px" data-reach-bics><label>BIC8 列表（逗号或换行分隔）</label><textarea name="bics" placeholder="ICBKCNBJ, BKCHCNBJ">${esc((r?.bics||[]).join(', '))}</textarea></div><div class="field" style="margin-top:12px"><label>支持的扣费方式 *</label><div class="checks">${['OUR','SHA','BEN'].map(c=>`<label><input type="checkbox" name="charges" value="${c}"${(r?.charges||['OUR','SHA','BEN']).includes(c)?' checked':''}>${c}</label>`).join('')}</div></div><div class="notice">截单与节假日在“截单与工作日日历”页签维护；现有覆盖行的 C5/C6 参数会保留。</div><div id="reachFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存业务覆盖</button><button type="button" class="btn secondary" data-reach-cancel>取消</button></div></form>`;
+    $('reachFormPanel').innerHTML = `<form id="providerReachForm" class="panel" style="background:#f8fbff" novalidate><h2 style="margin:0 0 12px">${r?'编辑':'新增'}业务覆盖 · ${esc(code)}</h2><div class="layout3"><div class="field"><label>交易币种 *</label><select name="currency" required>${currencies.map(c=>`<option value="${esc(c)}"${c===(r?.currency||'USD')?' selected':''}>${esc(c)}</option>`).join('')}</select></div><div class="field"><label>受益行国家 *</label><input name="country" value="${esc(r?.country||'ALL')}" maxlength="3" required></div><div class="field"><label>银行范围 *</label><select name="bankScope"><option value="ALL"${r?.bics?.length?'':' selected'}>ALL · 全部银行</option><option value="LIST"${r?.bics?.length?' selected':''}>LIST · 指定 BIC8</option></select></div><div class="field"><label>状态</label><select name="enabled"><option value="true"${r?.enabled===false?'':' selected'}>启用</option><option value="false"${r?.enabled===false?' selected':''}>停用</option></select></div></div><div class="field" style="margin-top:12px" data-reach-bics><label>BIC8 列表（逗号或换行分隔）</label><textarea name="bics" placeholder="ICBKCNBJ, BKCHCNBJ">${esc((r?.bics||[]).join(', '))}</textarea></div><div class="field" style="margin-top:12px"><label>支持的扣费方式 *</label><div class="checks">${['OUR','SHA','BEN'].map(c=>`<label><input type="checkbox" name="charges" value="${c}"${(r?.charges||['OUR','SHA','BEN']).includes(c)?' checked':''}>${c}</label>`).join('')}</div></div><div class="notice">截单与节假日在“截单与工作日日历”页签维护；现有覆盖行的 C5/C6 参数会保留。</div><div id="reachFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存业务覆盖</button><button type="button" class="btn secondary" data-reach-cancel>取消</button></div></form>`;
     syncReachBics();
     openTabEditor('reachFormPanel');
 }
@@ -335,7 +335,7 @@ function renderSchedules(data) {
     scheduleListing = data;
     const rows = data.rows.filter(item => item.reach.provider === code);
     $('schedulesView').innerHTML = `<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 截单时间</h2><div class="muted">配置版本 ${data.revision} · 每条 C3 覆盖行独立维护</div></div><button type="button" class="btn" data-schedule-new>＋ 新增截单时间</button></div>`
-      + `<div class="tablewrap"><table><thead><tr><th>覆盖行</th><th>币种 / 国家 / 地区</th><th>截单时间</th><th>截单时区</th><th>偏移工作日</th><th>操作</th></tr></thead><tbody>${rows.map(({index,reach:r})=>`<tr><td>#${index+1}</td><td>${esc(r.currency)} / ${esc(r.country)} / ${esc(r.region)}</td><td>${esc(r.cutoff)}</td><td>${esc(r.zone)}</td><td>+${esc(r.offsetDays)}</td><td><button type="button" class="btn secondary tiny" data-schedule-edit="${index}">维护</button> <button type="button" class="btn secondary tiny" data-schedule-delete="${index}">删除</button></td></tr>`).join('')||'<tr><td colspan="6">该合作方暂无截单时间配置，可点击右上角新增。</td></tr>'}</tbody></table></div>`
+      + `<div class="tablewrap"><table><thead><tr><th>覆盖行</th><th>币种 / 国家</th><th>截单时间</th><th>截单时区</th><th>偏移工作日</th><th>操作</th></tr></thead><tbody>${rows.map(({index,reach:r})=>`<tr><td>#${index+1}</td><td>${esc(r.currency)} / ${esc(r.country)}</td><td>${esc(r.cutoff)}</td><td>${esc(r.zone)}</td><td>+${esc(r.offsetDays)}</td><td><button type="button" class="btn secondary tiny" data-schedule-edit="${index}">维护</button> <button type="button" class="btn secondary tiny" data-schedule-delete="${index}">删除</button></td></tr>`).join('')||'<tr><td colspan="6">该合作方暂无截单时间配置，可点击右上角新增。</td></tr>'}</tbody></table></div>`
       + `<div class="notice">这里只维护截单时区、截单时间和起息偏移工作日。节假日请到数据中心的 <a href="/calendar.html">日历</a> 页面集中维护；删除仍会一并删除对应的 C3 覆盖行。</div><div id="schedulePageGood" class="good" role="status">${esc(scheduleGood)}</div><div id="schedulePageError" class="err" role="alert"></div><div id="scheduleFormPanel"></div>`;
     prepareTabEditor('schedulesView', 'scheduleFormPanel', '截单时间');
 }
@@ -343,14 +343,13 @@ function renderScheduleForm(entry = null) {
     const r=entry?.reach || {currency:'USD',country:'ALL',region:'ALL',bics:[],charges:['OUR','SHA','BEN'],zone:'Asia/Hong_Kong',cutoff:'17:00',offsetDays:0,perPaymentUsd:2000000,dailyUsd:10000000,holidays:[],annualHolidays:[],enabled:true};
     const currencies=[...new Set([...(scheduleListing?.currencies||[]),r.currency])].filter(Boolean).sort();
     // 新增和编辑用同一组字段：新增用业务默认值，编辑回显已有数据。只有版本号、创建信息等管理字段不在表单里。
-    const isNew=!entry,bankScope=r.bics?.length?'LIST':'ALL';
-    const createFields=`<div class="notice">${isNew?'新增截单时间会同时创建一条 C3 业务覆盖行。请填写该行的匹配范围；交易限额不在这里配置，请在 C6 交易限额页面按规则维护。':'覆盖行的匹配范围、扣费方式和截单时间可以在这里修改；节假日请到数据中心的“日历”页面维护。'}</div><div class="layout3"><div class="field"><label>交易币种 *</label><input name="currency" list="scheduleCurrencyOptions" value="${esc(r.currency)}" maxlength="3" required autocomplete="off"><datalist id="scheduleCurrencyOptions">${currencies.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="field"><label>受益行国家 *（可输入搜索）</label><input name="country" list="scheduleCountryOptions" value="${esc(r.country)}" maxlength="2" required autocomplete="off"><datalist id="scheduleCountryOptions"><option value="ALL">全部国家</option>${scheduleCountries.map(c=>`<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('')}</datalist></div><div class="field"><label>受益人地区 *</label><input name="region" value="${esc(r.region)}" maxlength="6" required autocomplete="off"><div class="muted">ALL 或 ISO 3166-2 编码，须属于所选国家；国家为 ALL 时只能为 ALL。</div></div><div class="field"><label>银行范围 *</label><select name="bankScope"><option value="ALL"${bankScope==='ALL'?' selected':''}>ALL · 全部银行</option><option value="LIST"${bankScope==='LIST'?' selected':''}>LIST · 指定 BIC8</option></select></div><div class="field" data-schedule-bics><label>BIC8 列表（LIST 时必填）</label><input name="bics" value="${esc((r.bics||[]).join(', '))}" placeholder="ICBKCNBJ, BKCHCNBJ" autocomplete="off"><div class="muted">逗号或空格分隔；保存时统一大写并去重。</div></div></div><div class="field" style="margin-top:12px"><label>支持的扣费方式 *（至少一种）</label><div class="checks">${['OUR','SHA','BEN'].map(c=>`<label><input type="checkbox" name="charges" value="${c}"${r.charges.includes(c)?' checked':''}>${c}</label>`).join('')}</div></div>`;
+    const isNew=!entry;
+    const createFields=`<div class="notice">${isNew?'新增截单时间会同时创建一条 C3 业务覆盖行（银行范围 ALL、扣费方式 OUR / SHA / BEN）。请填写该行的匹配范围；交易限额不在这里配置，请在 C6 交易限额页面按规则维护。':'覆盖行的匹配范围和截单时间可以在这里修改；节假日请到数据中心的“日历”页面维护。'}</div><div class="layout3"><div class="field"><label>交易币种 *</label><input name="currency" list="scheduleCurrencyOptions" value="${esc(r.currency)}" maxlength="3" required autocomplete="off"><datalist id="scheduleCurrencyOptions">${currencies.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="field"><label>受益行国家 *（可输入搜索）</label><input name="country" list="scheduleCountryOptions" value="${esc(r.country)}" maxlength="2" required autocomplete="off"><datalist id="scheduleCountryOptions"><option value="ALL">全部国家</option>${scheduleCountries.map(c=>`<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('')}</datalist></div></div>`;
     if(!scheduleCountries.length&&!$('scheduleCountryOptions'))scheduleLoadCountries();
     scheduleDraft={dates:new Set(r.holidays||[]),annual:new Set(r.annualHolidays||[]),month:hkDateTime().slice(0,7),mode:'once',reach:r};
     $('scheduleFormPanel').dataset.index=entry?.index??'';
     $('scheduleFormPanel').innerHTML=`<form id="providerScheduleForm" class="panel" style="background:#f8fbff" novalidate><h2>${isNew?`新增截单时间 · ${esc(code)}`:`编辑截单时间 · 覆盖行 #${entry.index+1} · ${esc(code)}`}</h2>${createFields}<div class="layout3"><div class="field"><label>截单时区 *（IANA）</label><input name="zone" value="${esc(r.zone)}" required autocomplete="off" placeholder="Asia/Hong_Kong"></div><div class="field"><label>截单时间 *</label><input name="cutoff" type="time" step="1" value="${esc(r.cutoff)}" required placeholder="HH:mm:ss"></div><div class="field"><label>起息偏移工作日 *</label><input name="offsetDays" type="number" min="0" max="5" step="1" value="${esc(r.offsetDays)}" required></div></div><div class="notice" style="margin-top:15px">本覆盖行已有 ${scheduleDraft.dates.size} 个指定日期、${scheduleDraft.annual.size} 个每年重复节假日；本页保存时保持不变。请到数据中心的 <a href="/calendar.html">日历</a> 页面维护。</div><div id="scheduleFormGood" class="good" role="status"></div><div id="scheduleFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存截单时间</button><button type="button" class="btn secondary" data-schedule-cancel>取消</button></div></form>`;
     openTabEditor('scheduleFormPanel');
-    scheduleScopeSync(scheduleForm());
 }
 // 保存后后台静默刷新 C3 覆盖列表和变更记录，页面显示与后端保持一致（不切换当前页签）
 async function scheduleRefreshOthers(){
@@ -358,7 +357,7 @@ async function scheduleRefreshOthers(){
         try{RENDER[tab](await LOAD[tab]());}catch(failure){/* 刷新失败不影响已完成的保存，切换页签时会重新加载 */}
     }
 }
-// 国家字典（ALL + ISO 3166-1）来自 C2 监管规则的下拉项，只在第一次打开表单时加载；工程里没有地区字典，地区按 ISO 3166-2 格式校验。
+// 国家字典（ALL + ISO 3166-1）来自 C2 监管规则的下拉项，只在第一次打开表单时加载。地区不再在页面维护，保存时固定为 ALL（后端 Reach.region 与 C3 匹配逻辑不变）。
 let scheduleCountries=[];
 async function scheduleLoadCountries(){
     try{
@@ -369,19 +368,8 @@ async function scheduleLoadCountries(){
     }catch(failure){/* 字典加载失败时国家仍可手工输入，由格式校验兜底 */}
 }
 const scheduleForm=()=>$('providerScheduleForm');
-// 国家 / 地区 / 银行范围联动：国家 ALL → 地区固定 ALL；国家变化 → 不属于新国家的地区回到 ALL；银行范围 ALL → BIC 不填、不参与匹配
-function scheduleScopeSync(form){
-    if(!form)return;
-    const country=(form.elements.country.value||'').trim().toUpperCase(),region=form.elements.region;
-    const all=country==='ALL';
-    region.readOnly=all;
-    if(all)region.value='ALL';
-    else if(region.value!=='ALL'&&!region.value.startsWith(country+'-'))region.value='ALL';
-    const bics=form.querySelector('[data-schedule-bics]'),listOnly=form.elements.bankScope.value!=='LIST';
-    bics.hidden=listOnly;bics.style.display=listOnly?'none':'';
-}
+// 银行范围和扣费方式不在表单维护：编辑时沿用覆盖行原有值，新增时为 ALL 与 OUR / SHA / BEN
 const scheduleMoney=value=>String(value??'').trim();
-const scheduleParseBics=text=>[...new Set(text.toUpperCase().split(/[,\s;，；]+/).map(x=>x.trim()).filter(Boolean))];
 const scheduleZoneValid=zone=>{try{Intl.DateTimeFormat('en',{timeZone:zone}).format();return zone.includes('/')||zone==='UTC'||zone==='Asia/Hong_Kong';}catch(failure){return false;}};
 // 从表单读取并校验，新增和编辑走同一条路径；通过后返回提交给 POST /c3/reaches 的内容
 function scheduleRead(form,index){
@@ -391,19 +379,10 @@ function scheduleRead(form,index){
     if(!/^([01]\d|2[0-3]):[0-5]\d:([0-5]\d)?$/.test(values.cutoff||''))return {error:'截单时间格式须为 HH:mm:ss'};
     const cutoff=values.cutoff.length===5?values.cutoff+':00':values.cutoff;
     if(values.offsetDays===''||!/^\d+$/.test(String(values.offsetDays).trim())||!Number.isInteger(offset)||offset<0||offset>5)return {error:'起息偏移工作日须为 0–5 的非负整数'};
-    const currency=(values.currency||'').trim().toUpperCase(),country=(values.country||'').trim().toUpperCase(),region=(values.region||'').trim().toUpperCase();
+    const currency=(values.currency||'').trim().toUpperCase(),country=(values.country||'').trim().toUpperCase(),region='ALL';
     if(!/^[A-Z]{3}$/.test(currency))return {error:'交易币种须为三位大写编码'};
     if(!/^(ALL|[A-Z]{2})$/.test(country))return {error:'受益行国家须为 ALL 或两位大写编码'};
-    if(!/^(ALL|[A-Z]{2}-[A-Z0-9]{1,3})$/.test(region))return {error:'受益人地区须为 ALL 或 ISO 3166-2 编码（如 CN-GD）'};
-    if(country==='ALL'&&region!=='ALL')return {error:'国家为 ALL 时地区只能为 ALL'};
-    if(country!=='ALL'&&region!=='ALL'&&!region.startsWith(country+'-'))return {error:'受益人地区须属于所选国家'};
-    const bankScope=values.bankScope;
-    const raw=values.bics||'',bics=bankScope==='LIST'?scheduleParseBics(raw):[];
-    if(bankScope==='LIST'&&!bics.length)return {error:'LIST 范围至少填写一个 BIC8'};
-    const bad=bankScope==='LIST'?raw.toUpperCase().split(/[,\s;，；]+/).map(x=>x.trim()).filter(Boolean).find(x=>!/^[A-Z]{6}[A-Z0-9]{2}$/.test(x)):'';
-    if(bad)return {error:`BIC8 格式不正确：${bad}（须为 8 位，如 ICBKCNBJ）`};
-    const charges=['OUR','SHA','BEN'].filter(c=>form.querySelector(`[name="charges"][value="${c}"]`).checked);
-    if(!charges.length)return {error:'至少选择一种扣费方式'};
+    const bics=scheduleDraft.reach?.bics||[],bankScope=bics.length?'LIST':'ALL',charges=scheduleDraft.reach?.charges||['OUR','SHA','BEN'];
     // 交易限额不再在本表单维护：覆盖行上的限额字段原样带回（新增行沿用旧默认值，仅为旧版 C6 兼容保留；C6 规则发布后不再参与判定）
     const legacy=scheduleDraft.reach||{},perPaymentUsd=legacy.perPaymentUsd??2000000,dailyUsd=legacy.dailyUsd??10000000;
     return {bankScope,reach:{provider:code,currency,country,region,bics,charges,zone,cutoff,offsetDays:offset,
@@ -415,17 +394,15 @@ function scheduleRead(form,index){
 // 编辑时没有任何修改：不提交，避免白增一个配置版本（节假日按排序后的内容比较，不做浮点运算）
 function scheduleUnchanged(before,read){
     const sort=list=>JSON.stringify([...(list||[])].sort()),same=(a,b)=>String(a??'')===String(b??'');
-    return read.bankScope===(before.bics.length?'LIST':'ALL')&&['currency','country','region','zone','cutoff'].every(k=>same(before[k],read.reach[k]))
-        &&before.offsetDays===read.reach.offsetDays&&sort(before.bics)===sort(read.reach.bics)&&sort(before.charges)===sort(read.reach.charges)
+    return ['currency','country','zone','cutoff'].every(k=>same(before[k],read.reach[k]))&&(before.region||'ALL')==='ALL'
+        &&before.offsetDays===read.reach.offsetDays
         &&sort(before.holidays)===sort(read.reach.holidays)&&sort(before.annualHolidays)===sort(read.reach.annualHolidays);
 }
-// 编辑时：币种 / 国家 / 地区 / 银行范围 / BIC8 有变化 → 保存前展示变更摘要（只读对比，不改任何数据）
+// 编辑时：币种 / 国家 有变化 → 保存前展示变更摘要（只读对比，不改任何数据）
 function scheduleChangeSummary(before,read){
     const after=read.reach,lines=[];
     const add=(label,a,b)=>{if(a!==b)lines.push(`${label}：${a||'—'} → ${b||'—'}`);};
-    add('交易币种',before.currency,after.currency);add('受益行国家',before.country,after.country);add('受益人地区',before.region,after.region);
-    add('银行范围',before.bics.length?'LIST':'ALL',read.bankScope);
-    if(read.bankScope==='LIST'&&JSON.stringify([...before.bics].sort())!==JSON.stringify(after.bics))add('BIC8 列表',before.bics.join(', '),after.bics.join(', '));
+    add('交易币种',before.currency,after.currency);add('受益行国家',before.country,after.country);
     return lines;
 }
 
@@ -727,13 +704,13 @@ $('reachesView').addEventListener('submit',async e=>{
     if(index!==''&&!previous){error.textContent='覆盖行已变化，请刷新后重试';return;}
     const charges=[...form.querySelectorAll('[name="charges"]:checked')].map(input=>input.value);
     const bics=values.bankScope==='LIST'?values.bics.toUpperCase().split(/[,\s]+/).map(value=>value.trim()).filter(Boolean):[];
-    const country=values.country.trim().toUpperCase(),region=values.region.trim().toUpperCase();
-    if(!country||!region){error.textContent='受益行国家和受益人地区必填';return;}
+    const country=values.country.trim().toUpperCase(),region='ALL';
+    if(!country){error.textContent='受益行国家必填';return;}
     if(!charges.length){error.textContent='至少选择一种扣费方式';return;}
     if(values.bankScope==='LIST'&&!bics.length){error.textContent='LIST 范围至少填写一个 BIC8';return;}
     const reach={...(previous?.reach||{zone:'Asia/Hong_Kong',cutoff:'17:00',offsetDays:0,perPaymentUsd:2000000,dailyUsd:10000000,holidays:[]}),provider:code,currency:values.currency,country,region,bics,charges,enabled:values.enabled==='true'};
     const save=form.querySelector('[type="submit"]');save.disabled=true;error.textContent='';
-    try{await api('/c3/reaches',{method:'POST',body:JSON.stringify({revision:reachListing.revision,index:previous?.index??null,bankScope:values.bankScope,reach})});markChanged();reachGood=`${values.currency} / ${country} / ${region} 覆盖行已保存。`;await activate('reaches',true);}
+    try{await api('/c3/reaches',{method:'POST',body:JSON.stringify({revision:reachListing.revision,index:previous?.index??null,bankScope:values.bankScope,reach})});markChanged();reachGood=`${values.currency} / ${country} 覆盖行已保存。`;await activate('reaches',true);}
     catch(failure){error.textContent=failure.message;save.disabled=false;}
 });
 $('agreementsView').addEventListener('click',async e=>{
@@ -806,7 +783,6 @@ $('schedulesView').addEventListener('change',e=>{
         if(e.target.value==='year'){scheduleDraft.mode='once';openScheduleYear();return;}
         scheduleDraft.mode=e.target.value;
     }
-    if(['country','bankScope'].includes(e.target.name))scheduleScopeSync(e.target.form);
     if(e.target.name==='calendarMonth'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)){
         scheduleDraft.month=e.target.value;renderScheduleCalendar();
     }
