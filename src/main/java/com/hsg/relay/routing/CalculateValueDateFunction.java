@@ -25,6 +25,11 @@ public class CalculateValueDateFunction implements BusinessFunction {
     public static final String CODE = "calculateValueDate";
     /** 决策时间登记所用的业务时区；截单判断时再由 C5Calculator 换算到覆盖行自己的时区。 */
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Hong_Kong");
+    private final SystemCalendarService calendars;
+
+    public CalculateValueDateFunction(SystemCalendarService calendars) {
+        this.calendars = calendars;
+    }
 
     static final List<Parameter> PARAMETERS = List.of(
             new Parameter("providerCode", "STRING", "CANDIDATE", true, "candidate.providerCode"),
@@ -73,7 +78,9 @@ public class CalculateValueDateFunction implements BusinessFunction {
         boolean defaulted = !arguments.containsKey("requestedValueDate");
         LocalDate requested = defaulted ? null : date(owner, arguments.get("requestedValueDate"));
 
-        C5Calculator.Result result = C5Calculator.calculate(match.reach(), decisionTime.atZone(BUSINESS_ZONE), requested);
+        SystemCalendarService.Calendar calendar = calendars.get();
+        C5Calculator.Result result = C5Calculator.calculate(match.reach(), decisionTime.atZone(BUSINESS_ZONE), requested,
+                calendar.dates(), calendar.annualDates());
         return new Outcome(new Output(result, match.rowIndex(), match.c3ConditionVersion(), defaulted), "REACH#" + match.rowIndex());
     }
 

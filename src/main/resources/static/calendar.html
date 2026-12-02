@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>HSG RELAY | 日历</title>
+    <link rel="stylesheet" href="/hsg-style.css">
+    <style>
+        .filters{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end;margin:16px 0}
+        .calendar-summary{display:flex;gap:8px;flex-wrap:wrap}.calendar-summary .badge{margin:0}
+        .modalback{z-index:40}.modal.calendar-editor{width:min(1180px,94vw);max-height:92vh;overflow:auto}
+        .modebar{display:flex;gap:22px;flex-wrap:wrap;margin:14px 0}.modebar label{display:flex;align-items:center;gap:7px}.modebar input{width:auto;min-height:0}
+        .cal-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0}.cal-head input{max-width:190px}
+        .month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;max-width:720px}
+        .month-grid .weekday{text-align:center;color:#71839c;padding:7px 0}.month-grid button,.year-month button{border:1px solid #d6e1ee;border-radius:6px;background:#fff;color:#243b59;cursor:pointer}
+        .month-grid button{min-height:48px}.month-grid button:hover,.year-month button:hover{border-color:#1460c8;background:#edf5ff}
+        button.weekend{color:#8795a9;background:#f8fafc}.holiday-once{background:#dceaff!important;border-color:#4789e2!important;color:#114f9f!important;font-weight:700}.holiday-annual{background:#fff0d8!important;border-color:#e4a34a!important;color:#945600!important;font-weight:700}.holiday-both{background:linear-gradient(135deg,#dceaff 50%,#fff0d8 50%)!important;border-color:#8c91ad!important;font-weight:700}
+        .year-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.year-month{border:1px solid #d6e1ee;border-radius:8px;padding:10px}.year-month h3{margin:0 0 7px}.year-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}.year-month button{min-height:28px;padding:2px;font-size:12px}.year-month .weekday{text-align:center;color:#71839c;font-size:11px}
+        .chips{display:flex;gap:7px;flex-wrap:wrap;margin:7px 0 15px}.chips button{border:1px solid #cdd8e7;border-radius:6px;padding:5px 8px;background:#fff;color:#243b59}
+        .legend{color:#65768b;margin-top:10px}.legend span{margin-right:18px}
+        @media(max-width:900px){.year-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:640px){.filters,.year-grid{grid-template-columns:1fr}}
+    </style>
+</head>
+<body>
+<div class="shell">
+    <aside class="sidebar">
+        <div class="brand">◢ HSG <small>RELAY</small></div>
+        <div class="nav" onclick="location.href='/'">⌂ &nbsp; 首页</div>
+        <div class="nav" onclick="location.href='/providers.html'">▤ &nbsp; 合作方管理</div>
+        <div class="navhead">路由规则配置</div>
+        <div class="nav indent" onclick="location.href='/'">C1 业务准入</div><div class="nav indent" onclick="location.href='/c2.html'">C2 合规限制</div><div class="nav indent" onclick="location.href='/c3.html'">C3 业务覆盖</div><div class="nav indent" onclick="location.href='/c4.html'">C4 头寸资金校验</div><div class="nav indent" onclick="location.href='/c5.html'">C5 起息日 / 截单</div><div class="nav indent" onclick="location.href='/c6.html'">C6 交易限额</div><div class="nav indent" onclick="location.href='/c7.html'">C7 综合成本 / 费用</div><div class="nav indent" onclick="location.href='/c8.html'">C8 偏好规则</div><div class="nav indent" onclick="location.href='/c9.html'">C9 商业履约</div>
+        <div class="nav" onclick="location.href='/routing.html'">▶ Check</div>
+        <div class="navhead">全局规则配置</div><div class="nav" onclick="location.href='/c2-regulatory.html'">⚙ &nbsp; 交易能力规则</div><div class="nav" onclick="location.href='/score-weights.html'">⚖ &nbsp; 评分权重与路由排序</div>
+        <div class="navhead">数据中心</div><div class="nav" onclick="location.href='/fields.html'">▦ &nbsp; 元数据</div><div class="nav sel">▣ &nbsp; 日历</div>
+    </aside>
+    <main class="main"><div class="top"><div>RELAY 支付路由配置</div><div style="font-size:12px;font-weight:400">行方管理 · 演示环境 · HKT</div></div>
+        <div class="content"><div class="heading"><div><h1>日历</h1><div class="muted">集中维护各合作方覆盖行的指定日期和每年重复节假日，供 C5 起息日与速度评分使用。</div></div><button class="btn secondary" id="refresh">↻ 刷新</button></div>
+            <div class="panel"><div class="rowbetween"><div><h2>系统节假日日历</h2><div class="muted">此日历为全局系统配置，所有合作方和覆盖行的 C5 起息日计算统一使用。</div></div><div id="revision" class="badge neutral"></div></div><div class="modebar"><label><input type="radio" name="calendarMode" value="once" checked>仅此年日期</label><label><input type="radio" name="calendarMode" value="annual">每年重复（月日）</label><label><input type="radio" name="calendarMode" value="year">全年日历批量选择</label></div><div id="calendarBody"></div><div id="selectedDates"></div><div class="notice">周六、周日默认不是工作日，无需加入日历。蓝色为指定年份日期，橙色为每年重复日期；同一份系统日历对全部合作方生效。</div><div id="pageGood" class="good"></div><div id="pageError" class="err"></div><div class="actions" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="saveCalendar">保存系统日历</button></div></div>
+            <div class="footer">HSG RELAY · 数据中心 · 日历</div></div></main>
+</div>
+<script src="/provider-common.js"></script><script src="/system-calendar.js"></script>
+</body></html>

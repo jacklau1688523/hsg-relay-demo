@@ -88,12 +88,18 @@ public final class C5Calculator {
     }
 
     public static Result calculate(Reach reach, ZonedDateTime at, LocalDate requested) {
-        validate(reach.zone(), reach.cutoff(), reach.offsetDays(), reach.holidays(), reach.annualHolidays());
+        return calculate(reach, at, requested, reach.holidays(), reach.annualHolidays());
+    }
+
+    /** 使用全系统共享日历计算；覆盖行只提供截单时区、时间和工作日偏移。 */
+    public static Result calculate(Reach reach, ZonedDateTime at, LocalDate requested,
+                                   List<LocalDate> configuredHolidays, List<String> configuredAnnualHolidays) {
+        validate(reach.zone(), reach.cutoff(), reach.offsetDays(), configuredHolidays, configuredAnnualHolidays);
         if (at == null) at = ZonedDateTime.now(HK);
         if (requested == null) requested = at.withZoneSameInstant(HK).toLocalDate();
         ZonedDateTime local = at.withZoneSameInstant(ZoneId.of(reach.zone()));
-        Set<LocalDate> holidays = new HashSet<>(reach.holidays());
-        Set<String> annualHolidays = new HashSet<>(reach.annualHolidays());
+        Set<LocalDate> holidays = new HashSet<>(configuredHolidays);
+        Set<String> annualHolidays = new HashSet<>(configuredAnnualHolidays);
         boolean working = business(local.toLocalDate(), holidays, annualHolidays), before = local.toLocalTime().isBefore(reach.cutoff());
         LocalDate base = local.toLocalDate();
         String reason = "BEFORE_CUTOFF";
