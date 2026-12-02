@@ -572,10 +572,10 @@
             <div class="scorecards" id="scoreCards" aria-live="polite"></div>
             <div class="tabs">
                 <button class="tab sel" data-tab="score">履约评分规则</button>
-                <button class="tab" data-tab="agreements">商业协议与真实 MTD</button>
-                <button class="tab" data-tab="history">历史版本</button>
-                <button class="tab" data-tab="audits">操作审计</button>
-                <span class="muted" id="revision" style="align-self:center"></span>
+                <button class="tab" data-tab="agreements" style="display:none">商业协议与真实 MTD</button>
+                <button class="tab" data-tab="history" style="display:none">历史版本</button>
+                <button class="tab" data-tab="audits" style="display:none">操作审计</button>
+                <span class="muted" id="revision" style="align-self:center;display:none"></span>
             </div>
             <div id="pageError" class="err" role="alert"></div>
             <div id="tabScore">
@@ -640,7 +640,7 @@
                     </aside>
                 </div>
             </div>
-            <div id="tabAgreements" class="hidden">
+            <div id="tabAgreements" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="rowbetween"><div class="ptitle" style="margin:0">商业协议与真实 MTD（只读）</div><span class="muted" id="agreementsMeta"></span></div>
                     <div class="notice">月度目标与 C9 评分指标在 <a href="/providers.html">合作方管理 → 商业协议与月度进度</a> 维护，这里不重复配置；MTD 由路由决策台账按「合作方 + 月份」自动统计。</div>
@@ -651,7 +651,7 @@
                     <div class="muted" id="agreementsError"></div>
                 </div>
             </div>
-            <div id="tabHistory" class="hidden">
+            <div id="tabHistory" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="rowbetween"><div class="ptitle" style="margin:0">当前生效的已发布版本</div><span class="muted"
                                                                                              id="scoreEffective"></span></div>
@@ -677,7 +677,7 @@
                     <div class="muted" id="scoreReplayInput"></div>
                 </div>
             </div>
-            <div id="tabAudits" class="hidden">
+            <div id="tabAudits" class="hidden" style="display:none">
                 <div class="panel">
                     <div class="ptitle">操作审计</div>
                     <div class="tablewrap"><table>

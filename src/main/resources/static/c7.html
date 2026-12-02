@@ -242,8 +242,8 @@
                 </div>
             </div>
             <div class="tabs">
-                <button class="tab sel" data-tab="fees">手续费配置（增删查改） / 单合作方试算</button>
-                <button class="tab" data-tab="score">综合成本评分（元数据链路）</button>
+                <button class="tab sel" data-tab="fees">手续费配置</button>
+                <button class="tab" data-tab="score" style="display:none">综合成本评分（元数据链路）</button>
                 <span class="muted" id="revision" style="align-self:center"></span></div>
             <div id="pageError" class="err" role="alert"></div>
             <div class="c7-grid" id="tabFees">
@@ -342,7 +342,7 @@
                 </aside>
             </div>
             <!-- ============ 综合成本评分（元数据链路）：全部结果为动态元数据字段，由字段解析器计算；不使用业务函数库与函数节点 ============ -->
-            <div id="tabScore" class="hidden">
+            <div id="tabScore" class="hidden" style="display:none">
                 <section>
                     <div class="panel">
                         <div class="modebar"><h2 style="margin:0">C7 综合成本评分</h2>
