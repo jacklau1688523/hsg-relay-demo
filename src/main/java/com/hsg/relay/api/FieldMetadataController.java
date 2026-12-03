@@ -222,7 +222,7 @@ public class FieldMetadataController {
             throw new IllegalArgumentException(argumentOnly ? "类型 " + type + " 的字段只能作为函数的参数，不能直接作为条件字段比较，运算符须留空"
                     : "运算符与数据类型不匹配");
         if (rules.isEmpty() || rules.stream().anyMatch(x -> !x.matches("C([1-9]|10)")))
-            throw new IllegalArgumentException("适用规则须选择 C1–C10");
+            throw new IllegalArgumentException("适用规则须选择 C1–C9");
         String values = trim(input.valueOptions());
         if (values.length() > 1000) throw new IllegalArgumentException("可选值长度不可超过1000位");
         if (!values.isEmpty() && !List.of("STRING", "ENUM").contains(type))

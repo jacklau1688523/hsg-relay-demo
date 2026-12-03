@@ -8,7 +8,7 @@ let c1FunctionCatalog = null, c1FunctionCatalogError = '', c1FunctionTarget = nu
 // 展开状态只在页面内保存，不写入条件 JSON，也不影响已校验的表达式。
 let c1FoldState = new WeakMap();
 // 本编辑器只服务 C1。C1 已关闭「新增函数条件」：入口按钮不显示，会产生新 FUNCTION 节点的路径（添加函数、从表达式还原）一律拦住。
-// 已有函数条件（历史规则）照常显示、编辑、保存和执行，加载 / 回放不受影响；C2–C10 的编辑器各有自己的组件，不受影响。
+// 已有函数条件（历史规则）照常显示、编辑、保存和执行，加载 / 回放不受影响；C2–C9 的编辑器各有自己的组件，不受影响。
 // 复用钩子：其他规则页（如 C6 交易限额）在加载本脚本前设置 window.C1_EDITOR_HOOKS，复用整套多根条件组编辑器，
 // 不复制代码。未设置时全部取 C1 默认值，C1 页面行为不变。
 const C1H = window.C1_EDITOR_HOOKS||{};

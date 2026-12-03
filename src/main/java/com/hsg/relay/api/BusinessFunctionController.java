@@ -201,7 +201,7 @@ public class BusinessFunctionController {
         // 返回类型：标量、OBJECT，加上集合 / 分组类型（COLLECTION、STRING_SET、STRING_LIST、NUMBER_LIST、DATE_LIST、OBJECT_LIST、MAP），白名单见 FunctionTypes
         if (!FunctionTypes.RETURN_TYPES.contains(in.returnType() == null ? "" : in.returnType())) throw new IllegalArgumentException("返回类型无效");
         List<String> rules = Arrays.stream(trim(in.allowedRules()).split(",")).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
-        if (rules.isEmpty() || rules.stream().anyMatch(s -> !s.matches("C([1-9]|10)"))) throw new IllegalArgumentException("请选择 C1–C10 适用规则");
+        if (rules.isEmpty() || rules.stream().anyMatch(s -> !s.matches("C([1-9]|10)"))) throw new IllegalArgumentException("请选择 C1–C9 适用规则");
         // 集合函数的分类：只能适用于已接入函数节点的规则（有受控路径和执行上下文）
         if (trim(in.category()).startsWith("COLLECTION_") && !RuleExecutionContext.FUNCTION_RULES.containsAll(rules))
             throw new IllegalArgumentException("集合类函数只能适用于 " + String.join(" / ", RuleExecutionContext.FUNCTION_RULES.stream().sorted().toList())
