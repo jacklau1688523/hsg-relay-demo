@@ -1,6 +1,7 @@
 'use strict';
 let records=[];
-const timeText=value=>value?String(value).replace('T',' ').replace(/\+08:00$/,''):'—';
+// 执行时间统一显示为 yyyy-MM-dd HH:mm:ss（接口返回形如 2026-12-03T14:33:52.558728+08:00，本身已是 HKT，只去掉 T、小数秒和时区偏移）
+const timeText=value=>{const m=/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(String(value||''));return m?`${m[1]} ${m[2]}`:(value?String(value).replace('T',' '):'—');};
 async function load(){try{records=await api('/routing/check-results?limit=200');render();$('pageError').textContent='';}catch(error){$('pageError').textContent=error.message;}}
 function render(){const q=$('search').value.trim().toLowerCase(),result=$('resultFilter').value;const rows=records.filter(x=>(!result||x.result===result)&&(!q||[x.paymentId,x.clientId,x.decisionId].some(v=>String(v||'').toLowerCase().includes(q))));$('rows').innerHTML=rows.map(x=>`<tr><td>${esc(timeText(x.decisionTime))}</td><td><b>${esc(x.paymentId)}</b><br><span class="muted">${esc(x.clientId)}</span></td><td><span class="${x.result==='ROUTE'?'route':'refer'}">${esc(x.result)}</span><br><span class="muted">${esc(x.reasonCode)}</span></td><td>${esc(x.routeProvider)}</td><td>${esc(x.candidateCount)}</td><td>${esc(x.configRevision)}</td><td class="result-id">${esc(x.decisionId)}</td><td><button class="btn secondary tiny" data-detail="${esc(x.decisionId)}">查看过程</button></td></tr>`).join('')||'<tr><td colspan="8">暂无 Check 结果。</td></tr>';}
 const checkDetail=check=>{const raw=check.detail;return raw&&typeof raw==='object'?(raw.note||raw.message||raw.reasonCode||JSON.stringify(raw)):String(raw??'');};

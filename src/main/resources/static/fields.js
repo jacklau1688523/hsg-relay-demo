@@ -91,12 +91,9 @@ function checked(container) {
     return Array.from($(container).querySelectorAll('input:checked')).map(input => input.value);
 }
 
-// 字段说明：请求输入字段由运营填写；系统登记的函数绑定 / 数据解析字段的说明由系统维护，只读展示
+// 字段说明：所有字段（含函数绑定 / 数据解析字段）都可由运营修改，留空表示清除；修改会写入字段审计
 function renderDescription(f) {
-    const system = !!f && f.valueSource !== 'REQUEST' && !!f.description;
     $('editDescription').value = f?.description || '';
-    $('editDescription').readOnly = system;
-    $('editDescriptionHint').textContent = system ? '该字段的取值由系统登记（函数计算 / 字段解析器），说明由系统维护，不可修改' : '';
 }
 
 function renderOperators(selected = []) {

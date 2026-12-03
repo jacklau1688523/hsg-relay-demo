@@ -102,7 +102,7 @@ class FieldMetadataControllerTest {
         assertEquals("字段 testRiskScore 的取值不是有效数字：abc", badScore.getMessage());
     }
 
-    /** 字段说明：新增 / 修改时填写，最多 500 位；请求没带说明的旧调用方保持已有的；系统登记的说明（函数绑定 / 数据解析字段）不可被覆盖。 */
+    /** 字段说明：新增 / 修改时填写，最多 500 位；请求没带说明的旧调用方保持已有的；系统登记的字段（函数绑定 / 数据解析字段）的说明同样可以修改。 */
     @Test
     void descriptionIsSavedOnCreateAndUpdate() {
         controller.create(new FieldMetadataController.Input("testDescField", "带说明的字段", "STRING", "EQ,NE", "C1", "", true,
@@ -121,13 +121,16 @@ class FieldMetadataControllerTest {
         var tooLong = assertThrows(IllegalArgumentException.class, () -> controller.create(new FieldMetadataController.Input(
                 "testDescLong", "说明过长", "STRING", "EQ", "C1", "", true, null, null, null, null, null, null, null, null, "x".repeat(501))));
         assertEquals("字段说明最多500位", tooLong.getMessage());
-        // 系统登记的字段：页面提交的说明不覆盖
+        // 系统登记的字段（函数绑定）：页面提交的说明同样保存，函数绑定保持不变
         FieldDefinition seeded = repository.findById("clientExcluded").orElse(null);
-        if (seeded == null || seeded.description == null) return;
+        if (seeded == null) return;
         controller.update(seeded.fieldCode, new FieldMetadataController.Input(seeded.fieldCode, seeded.fieldName, seeded.dataType, seeded.allowedOperators,
                 seeded.allowedRules, seeded.valueOptions, seeded.enabled, seeded.valueSource, seeded.functionCode, null, seeded.resolverCode,
-                seeded.elementType, seeded.executionScope, seeded.cachePolicy, seeded.elementSchema, "想覆盖系统说明"));
-        assertEquals(seeded.description, repository.findById(seeded.fieldCode).orElseThrow().description);
+                seeded.elementType, seeded.executionScope, seeded.cachePolicy, seeded.elementSchema, "运营修改后的系统字段说明"));
+        FieldDefinition updated = repository.findById(seeded.fieldCode).orElseThrow();
+        assertEquals("运营修改后的系统字段说明", updated.description);
+        assertEquals(seeded.functionCode, updated.functionCode);
+        assertEquals(seeded.valueSource, updated.valueSource);
     }
 
 

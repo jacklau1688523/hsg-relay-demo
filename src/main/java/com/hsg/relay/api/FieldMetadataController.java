@@ -272,13 +272,10 @@ public class FieldMetadataController {
             field.elementSchema = retained && elementSchema.isEmpty() ? existing.elementSchema : elementSchema;
         } else if (argumentOnly)
             throw new IllegalArgumentException("类型 " + type + " 的字段只能由字段解析器取数，请把取值来源设为数据解析（DATA_RESOLVER）并选择字段解析器");
-        // 字段说明：运营填写的含义描述（请求没带时保持已有的）；系统登记的函数绑定 / 数据解析字段的说明由系统维护，不在这里改
+        // 字段说明：运营填写的含义描述，所有字段（含函数绑定 / 数据解析字段）都可修改；请求没带说明的旧调用方保持已有的
         String description = trim(input.description());
         if (description.length() > 500) throw new IllegalArgumentException("字段说明最多500位");
-        // 系统登记的说明（启动时补种的函数绑定 / 数据解析字段）不可被页面覆盖；请求没带说明的旧调用方保持已有的
-        boolean systemManaged = existing != null && existing.description != null
-                && (FunctionMetadataService.SOURCE_DATA.equals(existing.valueSource) || FunctionMetadataService.SOURCE_FUNCTION.equals(existing.valueSource));
-        field.description = input.description() == null || systemManaged ? existing == null ? null : existing.description : description.isEmpty() ? null : description;
+        field.description = input.description() == null ? existing == null ? null : existing.description : description.isEmpty() ? null : description;
         return field;
     }
 
