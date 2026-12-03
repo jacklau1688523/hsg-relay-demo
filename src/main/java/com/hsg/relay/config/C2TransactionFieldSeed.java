@@ -38,7 +38,7 @@ public class C2TransactionFieldSeed {
             new Spec("beneficiaryCountry", "受益人国家", "beneficiaryBankCountry",
                     "本次交易填值：受益行国家与受益人地址国家（两个都有时用逗号连接）。配「属于 / 不属于」按任一值判断。对应 C2 规范第 1 条。"),
             new Spec("directorUboNationality", "董事/UBO 国籍", "beneficiaryBankCountry",
-                    "本次交易填值：付款客户全部董事与 UBO 的国籍（多个用逗号连接）。配「属于 / 不属于」按任一值判断。对应第 2 条。"),
+                    "This transaction is being valued.：The nationalities of all the UBOs and all the DIRECTORS of the paying customer"),
             new Spec("currency", "币种", "paymentCurrency",
                     "本次交易填值：交易币种与扣账币种（不同时用逗号连接）。配「属于 / 不属于」按任一值判断。对应第 6 条。"));
 
