@@ -47,12 +47,18 @@ function c2CondAdd(path,kind){const group=c2CondNode(path);if(group.children.len
 let c2CondNotices=[],c2CondShown=[];
 function c2CondHasOptions(node){const f=c2CondAvailableFields().find(x=>x.fieldCode===node.field);return !['IN','NOT_IN'].includes(node.operator)&&(f?.dataType==='BOOLEAN'||c2CondValues(f).length>0);}
 function c2CondChange(path,key,value){const node=c2CondNode(path);node[key]=value;if(key==='field'){const f=c2CondAvailableFields().find(x=>x.fieldCode===value);node.operator=c2CondSplit(f?.allowedOperators)[0]||'EQ';node.value=c2CondDefaultValue(f);}if(key==='field'||key==='operator'||key==='logic'||(key==='value'&&c2CondShown.length&&c2CondHasOptions(node)))c2CondRenderTree();}
+function c2CondMultiToggle(path,value,checked,input){
+ const node=c2CondNode(path),values=c2CondSplit(node.value),set=new Set(values);checked?set.add(value):set.delete(value);node.value=[...set].join(',');
+ const details=input.closest('.c2-multi'),summary=details?.querySelector('.c2-multi-value');if(summary)summary.textContent=node.value||'请选择';input.closest('label')?.classList.toggle('selected',checked);const count=details?.querySelector('.c2-multi-count');if(count)count.textContent=`已选 ${set.size} 项`;
+ c2$('c2Compiled').textContent='条件已修改，请重新校验';c2$('c2ConditionGood').textContent='';
+}
 function c2CondRenderLeaf(node,path){
  const fields=c2CondAvailableFields(),f=fields.find(x=>x.fieldCode===node.field)||fields[0];if(!f)return '<div class="err">请先在元数据中心启用 C2 字段</div>';
  // 已保存条件引用的字段在元数据中心停用或不再适用 C2 时，换成当前首个可用字段，并在表达式区提示
  if(!fields.some(x=>x.fieldCode===node.field)){c2CondNotices.push(`字段 ${node.field||'（空）'} 已在元数据中心停用或不再适用 C2，对应条件已换成当前可用字段，请核对后再保存`);node.field=f.fieldCode;node.operator=c2CondSplit(f.allowedOperators)[0];node.value=c2CondDefaultValue(f);}
  const ops=c2CondSplit(f.allowedOperators);if(!ops.includes(node.operator))node.operator=ops[0];
- const values=!['IN','NOT_IN'].includes(node.operator)?(f.dataType==='BOOLEAN'?['true','false']:c2CondValues(f)):[];
+ const enumValues=f.dataType==='BOOLEAN'?['true','false']:c2CondValues(f);
+ const values=!['IN','NOT_IN'].includes(node.operator)?enumValues:[];
  // 还没有取值时（例如刚从 IN 的文本框切到 EQ）取第一个可选值，与下拉实际显示的保持一致
  if(values.length&&!String(node.value??'').trim())node.value=values[0];
  const current=String(node.value??'');
@@ -60,7 +66,9 @@ function c2CondRenderLeaf(node,path){
  const stale=values.length&&!values.includes(current);
  if(stale)c2CondNotices.push(`字段 ${f.fieldName} 的条件值「${current}」不在元数据中心当前可选值中，请重新选择`);
  const listed=stale?[current,...values]:values;
- const control=values.length?`<select aria-label="条件值" onchange="c2CondChange('${path}','value',this.value)">${listed.map(v=>`<option value="${c2Esc(v)}" ${v===current?'selected':''}>${c2Esc(v)}${stale&&v===current?'（已不在可选值中）':''}</option>`).join('')}</select>`:`<input aria-label="条件值" value="${c2Esc(node.value)}" placeholder="${node.operator==='IN'?'多个值用逗号分隔':'输入条件值'}" oninput="c2CondChange('${path}','value',this.value)" ${['DECIMAL','INTEGER'].includes(f.dataType)?'type="number" step="any"':''}>`;
+ const multi=['IN','NOT_IN'].includes(node.operator)&&enumValues.length;
+ const selectedValues=c2CondSplit(node.value),multiValues=[...selectedValues.filter(v=>!enumValues.includes(v)),...enumValues];
+ const control=multi?`<details class="c2-multi"><summary aria-label="条件值，多选"><span class="c2-multi-value">${c2Esc(selectedValues.join(',')||'请选择')}</span><span class="c2-multi-arrow">⌄</span></summary><div class="c2-multi-menu"><div class="c2-multi-options">${multiValues.map(v=>`<label class="${selectedValues.includes(v)?'selected':''}"><input type="checkbox" value="${c2Esc(v)}" ${selectedValues.includes(v)?'checked':''} onchange="c2CondMultiToggle('${path}',this.value,this.checked,this)"><span>${c2Esc(v)}</span>${!enumValues.includes(v)?'<small>已不在可选值中</small>':''}</label>`).join('')}</div><div class="c2-multi-foot"><span class="c2-multi-count">已选 ${selectedValues.length} 项</span><button type="button" class="btn secondary tiny" onclick="this.closest('details').removeAttribute('open')">完成</button></div></div></details>`:values.length?`<select aria-label="条件值" onchange="c2CondChange('${path}','value',this.value)">${listed.map(v=>`<option value="${c2Esc(v)}" ${v===current?'selected':''}>${c2Esc(v)}${stale&&v===current?'（已不在可选值中）':''}</option>`).join('')}</select>`:`<input aria-label="条件值" value="${c2Esc(node.value)}" placeholder="${['IN','NOT_IN'].includes(node.operator)?'多个值用逗号分隔':'输入条件值'}" oninput="c2CondChange('${path}','value',this.value)" ${['DECIMAL','INTEGER'].includes(f.dataType)?'type="number" step="any"':''}>`;
  const description=String(f.description||'暂无字段说明').trim(),helpId='c2FieldHelp-'+path.replaceAll('.','-');
  return `<div class="c1-line"><div class="c2-field-picker"><select aria-label="条件字段" onchange="c2CondChange('${path}','field',this.value)">${fields.map(x=>`<option value="${c2Esc(x.fieldCode)}" ${x.fieldCode===node.field?'selected':''}>${c2Esc(x.fieldName)}</option>`).join('')}</select><span class="c2-field-info" tabindex="0" role="button" aria-label="查看${c2Esc(f.fieldName)}的字段说明" aria-describedby="${helpId}">i</span><div class="c2-field-help" id="${helpId}" role="tooltip"><b>${c2Esc(f.fieldName)}</b><span>${c2Esc(description)}</span></div></div><select aria-label="比较方式" onchange="c2CondChange('${path}','operator',this.value)">${operatorOptionHtml(ops,node.operator)}</select>${control}<button type="button" class="btn secondary tiny" onclick="c2CondRemove('${path}')">✕</button></div>`;
 }
