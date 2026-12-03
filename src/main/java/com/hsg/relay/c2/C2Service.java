@@ -522,7 +522,8 @@ public class C2Service {
         var configured = conditionRepo.findById(1L).orElse(null);
         boolean globalPassed = true;
         if (configured != null && configured.conditionJson != null) {
-            var tree = RegulatoryTrigger.parse(configured.conditionJson, mapper);
+            var tree = RegulatoryTrigger.forProvider(
+                    RegulatoryTrigger.parse(configured.conditionJson, mapper), req.providerCode());
             // C2 全局附加条件不属于某条监管规则：上下文里没有「正在判断的监管规则」，引用它的字段会报错（按未通过处理）
             functionContext.set("context.regulatoryRuleId", null);
             var outcome = RegulatoryTrigger.evaluate(tree, variables, expressions, functionContext);

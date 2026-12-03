@@ -155,6 +155,27 @@ class C2ServiceTest {
     }
 
     @Test
+    @Transactional
+    void globalRootGroupCanBeScopedToSelectedProviders() {
+        C2ConditionConfig config = conditionConfigs.findById(1L).orElseGet(C2ConditionConfig::new);
+        config.conditionJson = """
+                {"type":"GROUP","logic":"AND","rootGroups":true,"children":[
+                  {"type":"GROUP","logic":"AND","providerScope":"SELECTED","providerCodes":["PROV-HO"],"children":[
+                    {"field":"beneficiaryAddressCountry","operator":"EQ","value":"RU"}
+                  ]}
+                ]}
+                """;
+        conditionConfigs.save(config);
+
+        C2Service.Result otherProvider = c2.simulate(request("PROV-T1", "USD", "US", List.of()));
+        C2Service.Result selectedProvider = c2.simulate(request("PROV-HO", "USD", "US", List.of()));
+
+        assertTrue(otherProvider.passed(), "不在适用合作方清单中的候选应跳过该根条件组");
+        assertFalse(selectedProvider.passed(), "指定合作方仍须执行根条件组");
+        assertEquals("C2_CONDITION_NOT_MET", selectedProvider.reasonCode());
+    }
+
+    @Test
     void fieldWhitelistRejectsArbitraryField() throws Exception {
         var tree = mapper.readTree("{\"field\":\"java.lang.Runtime\",\"operator\":\"EQ\",\"value\":\"CNY\"}");
         assertThrows(IllegalArgumentException.class, () -> compiler.compile(tree));

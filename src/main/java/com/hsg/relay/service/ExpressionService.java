@@ -122,7 +122,9 @@ public class ExpressionService {
                        @JsonInclude(JsonInclude.Include.NON_NULL) String id,
                        @JsonInclude(JsonInclude.Include.NON_NULL) String alias,
                        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean rootGroups,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) LeftOperand leftOperand) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) LeftOperand leftOperand,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String providerScope,
+                       @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> providerCodes) {
         @JsonCreator
         public Node {
             if (type == null) type = children != null && !children.isEmpty() ? "GROUP" : functionCode == null ? "FIELD" : "FUNCTION";
@@ -158,6 +160,14 @@ public class ExpressionService {
         public Node(String type, String logic, List<Node> children, String field, String operator, Object value,
                     String functionCode, Map<String, Object> arguments, String id, String alias, Boolean rootGroups) {
             this(type, logic, children, field, operator, value, functionCode, arguments, id, alias, rootGroups, null);
+        }
+
+        /** 改造前的十二参构造：保留左操作数调用方兼容。 */
+        public Node(String type, String logic, List<Node> children, String field, String operator, Object value,
+                    String functionCode, Map<String, Object> arguments, String id, String alias, Boolean rootGroups,
+                    LeftOperand leftOperand) {
+            this(type, logic, children, field, operator, value, functionCode, arguments, id, alias, rootGroups,
+                    leftOperand, null, List.of());
         }
 
         /** 仅代码判断用，不作为 JSON 属性输出（条件树 JSON 只含节点自身的字段）。 */

@@ -1,30 +1,41 @@
 'use strict';
 let c2ConditionTree = null;
 
-let c2CondFields = [], c2CondVersion = null;
+let c2CondFields = [], c2CondProviders = [], c2CondVersion = null;
 // 比较运算符的显示文案统一取自 operator-labels.js（下拉 option 的 value 仍是枚举编码）
 const c2CondSplit = value => String(value||'').split(',').map(x=>x.trim()).filter(Boolean);
 // 可选字段完全由元数据中心决定：已启用且适用规则含 C2 的字段全部进入下拉，运算符和可选值随字段定义走
 function c2CondAvailableFields(){return c2CondFields.filter(f=>f.enabled&&c2CondSplit(f.allowedRules).includes('C2'));}
-function c2CondDefaultValue(f){return c2CondSplit(f?.valueOptions)[0]||(f?.dataType==='BOOLEAN'?'true':['DECIMAL','INTEGER'].includes(f?.dataType)?'0':f?.fieldCode==='flowCategory'?'STANDARD':'');}
+function c2CondValues(f){return f?.fieldCode==='candidateProviderCode'?c2CondProviders.map(p=>p.code):c2CondSplit(f?.valueOptions);}
+function c2CondDefaultValue(f){return c2CondValues(f)[0]||(f?.dataType==='BOOLEAN'?'true':['DECIMAL','INTEGER'].includes(f?.dataType)?'0':f?.fieldCode==='flowCategory'?'STANDARD':'');}
 function c2CondDefaultLeaf(){const f=c2CondAvailableFields()[0];return {field:f?.fieldCode||'',operator:c2CondSplit(f?.allowedOperators)[0]||'EQ',value:c2CondDefaultValue(f)};}
+function c2CondDefaultRoot(){return {type:'GROUP',logic:'AND',providerScope:'ALL',providerCodes:[],children:[c2CondDefaultLeaf()]};}
 const c2CondFolded=new WeakSet();
 const c2CondRoots=()=>c2ConditionTree.children;
-const c2CondStored=()=>c2CondRoots().length===1?c2CondRoots()[0]:{type:'GROUP',logic:'AND',rootGroups:true,children:c2CondRoots()};
+const c2CondStored=()=>{const roots=JSON.parse(JSON.stringify(c2CondRoots()));roots.forEach(root=>{if(root.providerScope!=='SELECTED')root.providerCodes=[];});return roots.length===1?roots[0]:{type:'GROUP',logic:'AND',rootGroups:true,children:roots};};
 function c2CondInitCondition(json){
  let saved;
  try{saved=json?JSON.parse(json):null;}catch(_){saved=null;}
- const roots=saved?.rootGroups&&Array.isArray(saved.children)?saved.children:[saved||{type:'GROUP',logic:'AND',children:[c2CondDefaultLeaf()]}];
+ const roots=saved?.rootGroups&&Array.isArray(saved.children)?saved.children:[saved||c2CondDefaultRoot()];
  c2ConditionTree={type:'GROUP',logic:'AND',rootGroups:true,children:roots.map(root=>root?.children?root:{type:'GROUP',logic:'AND',children:[root||c2CondDefaultLeaf()]})};
+ c2CondRoots().forEach(root=>{root.providerScope=root.providerScope==='SELECTED'?'SELECTED':'ALL';root.providerCodes=Array.isArray(root.providerCodes)?[...new Set(root.providerCodes.filter(Boolean))]:[];});
  c2CondRoots().forEach(root=>c2CondFolded.add(root));
  c2CondRenderTree();
  c2$('c2ConditionError').textContent='';c2$('c2ConditionGood').textContent='';
 }
 function c2CondNode(path){let n=c2ConditionTree;for(const part of path.split('.').filter(Boolean))n=n.children[Number(part)];return n;}
-function c2CondRootAdd(){if(c2CondRoots().length>=10){alert('最多 10 个根条件组');return;}c2CondRoots().push({type:'GROUP',logic:'AND',children:[c2CondDefaultLeaf()]});c2CondRenderTree();}
+function c2CondRootAdd(){if(c2CondRoots().length>=10){alert('最多 10 个根条件组');return;}c2CondRoots().push(c2CondDefaultRoot());c2CondRenderTree();}
 function c2CondRootCopy(index){if(c2CondRoots().length>=10){alert('最多 10 个根条件组');return;}const copy=JSON.parse(JSON.stringify(c2CondRoots()[index]));copy.alias=(copy.alias||`根条件组 ${index+1}`)+'（副本）';c2CondRoots().splice(index+1,0,copy);c2CondRenderTree();}
 function c2CondRootDelete(index){if(c2CondRoots().length===1){alert('至少保留一个根条件组');return;}if(!confirm(`确定删除根条件组 ${index+1} 及组内全部条件？`))return;c2CondRoots().splice(index,1);c2CondRenderTree();}
 function c2CondRootMove(index,direction){const target=index+direction;if(target<0||target>=c2CondRoots().length)return;[c2CondRoots()[index],c2CondRoots()[target]]=[c2CondRoots()[target],c2CondRoots()[index]];c2CondRenderTree();}
+function c2CondScopeChange(index,scope){const root=c2CondRoots()[index];root.providerScope=scope==='SELECTED'?'SELECTED':'ALL';c2CondRenderTree();}
+function c2CondProviderToggle(index,code,checked){const root=c2CondRoots()[index],codes=new Set(root.providerCodes||[]);checked?codes.add(code):codes.delete(code);root.providerCodes=[...codes];c2CondRenderTree();}
+function c2CondProvidersSet(index,all){c2CondRoots()[index].providerCodes=all?c2CondProviders.map(p=>p.code):[];c2CondRenderTree();}
+function c2CondProviderSearch(index,value){document.querySelectorAll(`[data-c2-provider-item="${index}"]`).forEach(item=>{item.hidden=!item.textContent.toLowerCase().includes(String(value||'').toLowerCase());});}
+function c2CondRenderScope(root,index){
+ const selected=root.providerScope==='SELECTED',codes=new Set(root.providerCodes||[]);
+ return `<div class="c2-provider-scope"><div class="c2-provider-head"><div class="c2-provider-title">适用合作方</div><div class="c2-provider-radios"><label class="${selected?'':'active'}"><input type="radio" name="c2Scope-${index}" ${selected?'':'checked'} onchange="c2CondScopeChange(${index},'ALL')"><span>全部合作方</span></label><label class="${selected?'active':''}"><input type="radio" name="c2Scope-${index}" ${selected?'checked':''} onchange="c2CondScopeChange(${index},'SELECTED')"><span>指定合作方</span></label></div></div>${selected?`<div class="c2-provider-tools"><input class="c2-provider-search" placeholder="搜索合作方编码或名称" oninput="c2CondProviderSearch(${index},this.value)"><span class="c2-provider-count">已选 <b>${codes.size}</b> / ${c2CondProviders.length}</span><button type="button" class="btn secondary tiny" onclick="c2CondProvidersSet(${index},true)">全选</button><button type="button" class="btn secondary tiny" onclick="c2CondProvidersSet(${index},false)">清空</button></div><div class="c2-provider-grid">${c2CondProviders.map(p=>`<label class="${codes.has(p.code)?'selected':''}" data-c2-provider-item="${index}"><input type="checkbox" ${codes.has(p.code)?'checked':''} onchange="c2CondProviderToggle(${index},'${c2Esc(p.code)}',this.checked)"><span><b>${c2Esc(p.code)}</b><small>${c2Esc(p.name)}</small></span></label>`).join('')}</div>${codes.size?'':'<div class="c2-provider-warning">请选择至少一个适用合作方后再保存或校验。</div>'}`:''}</div>`;
+}
 function c2CondFold(path,button){const group=c2CondNode(path);c2CondFolded.has(group)?c2CondFolded.delete(group):c2CondFolded.add(group);const folded=c2CondFolded.has(group),box=button.closest('.c1-group');box.classList.toggle('is-folded',folded);box.querySelector(':scope > .c1-group-body').hidden=folded;box.querySelector(':scope > .c1-fold-summary').hidden=!folded;button.textContent=folded?'▸':'▾';button.setAttribute('aria-expanded',String(!folded));}
 function c2CondFoldAll(folded){c2$('c2ConditionTree').querySelectorAll('[data-c2-fold]').forEach(button=>{const current=button.getAttribute('aria-expanded')==='false';if(current!==folded)c2CondFold(button.dataset.c2Fold,button);});}
 function c2CondWrap(path,index){const group=c2CondNode(path);if(index<1||index>=group.children.length)return;if(path.split('.').length>=6){alert('最多 6 层条件组');return;}const pair=[group.children[index-1],group.children[index]];group.children.splice(index-1,2,{type:'GROUP',logic:group.logic,children:pair});c2CondRenderTree();}
@@ -34,14 +45,14 @@ function c2CondRemove(path){const parts=path.split('.'),index=Number(parts.pop()
 function c2CondAdd(path,kind){const group=c2CondNode(path);if(group.children.length>=20){alert('每组最多20项');return;}if(kind==='group'&&path.split('.').filter(Boolean).length>=6){alert('最多6层条件组');return;}group.children.push(kind==='group'?{type:'GROUP',logic:'OR',children:[c2CondDefaultLeaf()]}:c2CondDefaultLeaf());c2CondRenderTree();}
 // c2CondShown：上一次重绘时展示给操作员的提示（字段被停用 / 条件值失效），用于判断改值后是否需要重绘
 let c2CondNotices=[],c2CondShown=[];
-function c2CondHasOptions(node){const f=c2CondAvailableFields().find(x=>x.fieldCode===node.field);return !['IN','NOT_IN'].includes(node.operator)&&(f?.dataType==='BOOLEAN'||c2CondSplit(f?.valueOptions).length>0);}
+function c2CondHasOptions(node){const f=c2CondAvailableFields().find(x=>x.fieldCode===node.field);return !['IN','NOT_IN'].includes(node.operator)&&(f?.dataType==='BOOLEAN'||c2CondValues(f).length>0);}
 function c2CondChange(path,key,value){const node=c2CondNode(path);node[key]=value;if(key==='field'){const f=c2CondAvailableFields().find(x=>x.fieldCode===value);node.operator=c2CondSplit(f?.allowedOperators)[0]||'EQ';node.value=c2CondDefaultValue(f);}if(key==='field'||key==='operator'||key==='logic'||(key==='value'&&c2CondShown.length&&c2CondHasOptions(node)))c2CondRenderTree();}
 function c2CondRenderLeaf(node,path){
  const fields=c2CondAvailableFields(),f=fields.find(x=>x.fieldCode===node.field)||fields[0];if(!f)return '<div class="err">请先在元数据中心启用 C2 字段</div>';
  // 已保存条件引用的字段在元数据中心停用或不再适用 C2 时，换成当前首个可用字段，并在表达式区提示
  if(!fields.some(x=>x.fieldCode===node.field)){c2CondNotices.push(`字段 ${node.field||'（空）'} 已在元数据中心停用或不再适用 C2，对应条件已换成当前可用字段，请核对后再保存`);node.field=f.fieldCode;node.operator=c2CondSplit(f.allowedOperators)[0];node.value=c2CondDefaultValue(f);}
  const ops=c2CondSplit(f.allowedOperators);if(!ops.includes(node.operator))node.operator=ops[0];
- const values=!['IN','NOT_IN'].includes(node.operator)?(f.dataType==='BOOLEAN'?['true','false']:c2CondSplit(f.valueOptions)):[];
+ const values=!['IN','NOT_IN'].includes(node.operator)?(f.dataType==='BOOLEAN'?['true','false']:c2CondValues(f)):[];
  // 还没有取值时（例如刚从 IN 的文本框切到 EQ）取第一个可选值，与下拉实际显示的保持一致
  if(values.length&&!String(node.value??'').trim())node.value=values[0];
  const current=String(node.value??'');
@@ -63,15 +74,15 @@ function c2CondRenderGroup(group,path,depth=0){
 function c2CondRenderTree(){
  c2CondNotices=[];
  const roots=c2CondRoots();
- c2$('c2ConditionTree').innerHTML=`<div class="c1-rootbar"><span class="muted">根条件组 ${roots.length} 个，全部满足 AND</span><button type="button" class="btn secondary tiny" onclick="c2CondRootAdd()">＋ 新增根条件组</button></div>`+roots.map((root,index)=>`<div class="c1-root"><div class="c1-root-head"><input class="c1-alias" aria-label="根条件组 ${index+1} 别名" maxlength="30" placeholder="根条件组 ${index+1}（输入别名）" value="${c2Esc(root.alias||'')}" oninput="c2CondChange('${index}','alias',this.value)"><span class="muted c1-root-index">${index+1} / ${roots.length}</span><span class="c1-root-tools"><button type="button" class="btn secondary tiny" onclick="c2CondRootCopy(${index})">⧉ 复制</button><button type="button" class="btn secondary tiny" onclick="c2CondRootDelete(${index})" ${roots.length===1?'disabled':''}>✕ 删除</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},-1)" ${index===0?'disabled':''}>↑ 上移</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},1)" ${index===roots.length-1?'disabled':''}>↓ 下移</button></span></div>${c2CondRenderGroup(root,String(index))}</div>`).join('');
+ c2$('c2ConditionTree').innerHTML=`<div class="c1-rootbar"><span class="muted">根条件组 ${roots.length} 个，全部满足 AND</span><button type="button" class="btn secondary tiny" onclick="c2CondRootAdd()">＋ 新增根条件组</button></div>`+roots.map((root,index)=>`<div class="c1-root"><div class="c1-root-head"><input class="c1-alias" aria-label="根条件组 ${index+1} 别名" maxlength="30" placeholder="根条件组 ${index+1}（输入别名）" value="${c2Esc(root.alias||'')}" oninput="c2CondChange('${index}','alias',this.value)"><span class="muted c1-root-index">${index+1} / ${roots.length}</span><span class="c1-root-tools"><button type="button" class="btn secondary tiny" onclick="c2CondRootCopy(${index})">⧉ 复制</button><button type="button" class="btn secondary tiny" onclick="c2CondRootDelete(${index})" ${roots.length===1?'disabled':''}>✕ 删除</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},-1)" ${index===0?'disabled':''}>↑ 上移</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},1)" ${index===roots.length-1?'disabled':''}>↓ 下移</button></span></div>${c2CondRenderScope(root,index)}${c2CondRenderGroup(root,String(index))}</div>`).join('');
  c2CondShown=[...new Set(c2CondNotices)];c2CondNotices=[];
  c2$('c2Compiled').textContent=(c2CondShown.length?c2CondShown.join('\n')+'\n':'')+'条件已修改，请重新校验';
 }
 
 async function c2CondLoad() {
  try {
-  const [config, fields] = await Promise.all([c2Api('/condition'), fetch('/api/field-metadata').then(r=>r.json())]);
-  c2CondFields=fields; c2CondVersion=config.versionNo;
+  const [config, fields, providers] = await Promise.all([c2Api('/condition'), fetch('/api/field-metadata').then(r=>r.json()),fetch('/api/providers').then(r=>r.json())]);
+  c2CondFields=fields; c2CondProviders=providers; c2CondVersion=config.versionNo;
   c2CondInitCondition(config.conditionJson);
  } catch(error) { c2$('c2ConditionError').textContent=error.message; }
 }

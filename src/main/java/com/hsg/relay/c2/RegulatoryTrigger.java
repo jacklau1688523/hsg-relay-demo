@@ -29,6 +29,28 @@ final class RegulatoryTrigger {
         }
     }
 
+    /**
+     * 根条件组可限定适用合作方。未配置作用域的旧数据按 ALL 处理；不适用于当前候选合作方的根组直接跳过，
+     * 因而不会把其他合作方的个性化条件误判为当前合作方失败。
+     */
+    static ExpressionService.Node forProvider(ExpressionService.Node tree, String providerCode) {
+        if (tree == null) return null;
+        if (tree.isWrapper()) {
+            List<ExpressionService.Node> roots = tree.children().stream()
+                    .filter(root -> appliesTo(root, providerCode)).toList();
+            if (roots.isEmpty()) return null;
+            return new ExpressionService.Node(tree.type(), tree.logic(), roots, tree.field(), tree.operator(), tree.value(),
+                    tree.functionCode(), tree.arguments(), tree.id(), tree.alias(), tree.rootGroups(), tree.leftOperand(),
+                    tree.providerScope(), tree.providerCodes());
+        }
+        return appliesTo(tree, providerCode) ? tree : null;
+    }
+
+    private static boolean appliesTo(ExpressionService.Node root, String providerCode) {
+        if (!"SELECTED".equals(root.providerScope())) return true;
+        return providerCode != null && root.providerCodes() != null && root.providerCodes().contains(providerCode);
+    }
+
     /** 条件树摘要，如「(purpose = INVESTMENT 且 debitCurrency ≠ USD)」。 */
     static String text(ExpressionService.Node node) {
         if (node == null) return null;

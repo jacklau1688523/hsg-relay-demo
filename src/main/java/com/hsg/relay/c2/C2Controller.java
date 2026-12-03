@@ -13,14 +13,17 @@ public class C2Controller {
     private final C2ConditionConfigRepository conditions;
     private final com.hsg.relay.service.ExpressionService expressions;
     private final com.fasterxml.jackson.databind.ObjectMapper mapper;
+    private final com.hsg.relay.repo.ProviderRepository providers;
 
     public C2Controller(C2Service service, C2FieldCatalog catalog, C2ConditionConfigRepository conditions,
-                        com.hsg.relay.service.ExpressionService expressions, com.fasterxml.jackson.databind.ObjectMapper mapper) {
+                        com.hsg.relay.service.ExpressionService expressions, com.fasterxml.jackson.databind.ObjectMapper mapper,
+                        com.hsg.relay.repo.ProviderRepository providers) {
         this.service = service;
         this.catalog = catalog;
         this.conditions = conditions;
         this.expressions = expressions;
         this.mapper = mapper;
+        this.providers = providers;
     }
 
     public record GlobalConditionInput(com.hsg.relay.service.ExpressionService.Node tree, Integer versionNo) {}
@@ -32,12 +35,14 @@ public class C2Controller {
 
     @PostMapping("/condition/compile")
     public Map<String, String> compileCondition(@RequestBody GlobalConditionInput input) {
+        validateProviderScopes(input == null ? null : input.tree());
         return Map.of("expression", expressions.compile(input.tree(), "C2"));
     }
 
     @PutMapping("/condition")
     public C2ConditionConfig saveCondition(@RequestBody GlobalConditionInput input) throws com.fasterxml.jackson.core.JsonProcessingException {
         if (input == null || input.tree() == null) throw new IllegalArgumentException("条件树不能为空");
+        validateProviderScopes(input.tree());
         expressions.compile(input.tree(), "C2");
         String json = mapper.writeValueAsString(input.tree());
         if (json.length() > 12000) throw new IllegalArgumentException("C2 条件树过长");
@@ -47,6 +52,28 @@ public class C2Controller {
         row.conditionJson = json;
         row.versionNo++;
         return conditions.save(row);
+    }
+
+    private void validateProviderScopes(com.hsg.relay.service.ExpressionService.Node tree) {
+        if (tree == null) throw new IllegalArgumentException("条件树不能为空");
+        List<com.hsg.relay.service.ExpressionService.Node> roots = tree.isWrapper() ? tree.children() : List.of(tree);
+        Set<String> known = providers.findAll().stream().map(provider -> provider.code).collect(java.util.stream.Collectors.toSet());
+        for (int i = 0; i < roots.size(); i++) {
+            var root = roots.get(i);
+            String scope = root.providerScope() == null ? "ALL" : root.providerScope();
+            if (!Set.of("ALL", "SELECTED").contains(scope))
+                throw new IllegalArgumentException("根条件组 " + (i + 1) + " 的适用合作方类型不合法");
+            List<String> codes = root.providerCodes() == null ? List.of() : root.providerCodes();
+            if ("SELECTED".equals(scope) && codes.isEmpty())
+                throw new IllegalArgumentException("根条件组 " + (i + 1) + " 选择了指定合作方，至少要选择一个合作方");
+            if ("SELECTED".equals(scope)) {
+                if (codes.size() != new HashSet<>(codes).size())
+                    throw new IllegalArgumentException("根条件组 " + (i + 1) + " 的合作方不能重复");
+                List<String> unknown = codes.stream().filter(code -> !known.contains(code)).toList();
+                if (!unknown.isEmpty())
+                    throw new IllegalArgumentException("根条件组 " + (i + 1) + " 含不存在的合作方：" + String.join("、", unknown));
+            }
+        }
     }
 
     @GetMapping("/fields")
