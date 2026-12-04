@@ -98,8 +98,11 @@ document.addEventListener('click', async e => {
     const f = entry.fee;
     if (!confirm(`确定删除 ${f.provider} / ${f.currency} / ${f.charge} 的手续费行？若没有其他匹配行，C7 将无法预估该维度的成本。`)) return;
     remove.disabled = true;
-    try { await reloadFees(`${f.provider} / ${f.currency} / ${f.charge} 手续费行已删除。`); closeFeeForm(); }
-    catch (error) { $('feePageError').textContent = error.message; remove.disabled = false; }
+    try {
+        await api('/c7/fees/delete', {method: 'POST', body: JSON.stringify({revision: state.revision, index})});
+        await reloadFees(`${f.provider} / ${f.currency} / ${f.charge} 手续费行已删除。`);
+        closeFeeForm();
+    } catch (error) { $('feePageError').textContent = error.message; remove.disabled = false; }
 });
 document.addEventListener('submit', async e => {
     if (e.target.id !== 'c7FeeForm') return;
