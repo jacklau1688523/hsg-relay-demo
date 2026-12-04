@@ -44,3 +44,4 @@ logging:
     com.hsg.relay.service.C1Service: debug
     # C2 完整模拟过程：候选与交易要素、逐条监管规则的触发与能力标签核对、全局附加条件、最终结果。
     com.hsg.relay.c2.C2Service: debug
+    com.hsg.relay.routing.C6RuleService: debug
