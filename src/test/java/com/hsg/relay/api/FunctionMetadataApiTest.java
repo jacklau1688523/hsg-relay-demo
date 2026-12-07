@@ -118,7 +118,7 @@ class FunctionMetadataApiTest {
         assertThat(catalog.path("ruleCode").asText()).isEqualTo("C1");
         assertThat(values(catalog.path("paths"), "path")).containsExactly("candidate.providerCode", "candidate.flowCategory",
                 "transaction.clientId", "transaction.paymentCurrency", "transaction.beneficiaryBankCountry", "transaction.amountUsd",
-                "context.decisionTime", "context.monthKey", "context.ruleCode");
+                "transaction.flowCategory", "context.decisionTime", "context.monthKey", "context.ruleCode");
         // clientExcluded 不再由执行器必检：清单里只有执行器在代码里落实的三项
         assertThat(values(catalog.path("required"), "functionCode")).containsExactly("findBestAppetiteRule",
                 "hasValidCaseApproval", "getProviderMtd");

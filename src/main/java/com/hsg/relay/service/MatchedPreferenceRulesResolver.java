@@ -19,7 +19,7 @@ import java.util.Map;
  * 元数据字段 matchedPreferenceRules 的解析器：当前候选合作方在本笔交易下命中的全部 C8 偏好评分组
  * （对象集合，元素结构 PREFERENCE_RULE）。命中判断与 C8 评分一致：取决策时间生效的已发布 C8 评分规则（SUM_MATCH），
  * 适用当前合作方且条件命中的评分组各一行，points 为该组的奖励分（未封顶的合计用 collectionSumWhere 取，再接 numberMin 封顶 100）。
- * 交易要素（币种、受益行国家、地区、美元等价金额、交易类型、客户分层）取自规则上下文，缺少时报错，不返回空集合。
+ * 交易要素（币种、受益行国家、地区、美元等价金额、交易类型、客户分层、流转类别）取自规则上下文，缺少时报错，不返回空集合。
  */
 @Component
 public class MatchedPreferenceRulesResolver implements FieldValueResolver {
@@ -67,7 +67,7 @@ public class MatchedPreferenceRulesResolver implements FieldValueResolver {
         if (rule == null) throw new IllegalStateException("字段 " + FIELD_CODE + "：决策时间 " + decisionTime + " 没有生效的已发布 C8 评分规则");
         ScoreResult result = scoring.evaluate(provider, required(context, "transaction.paymentCurrency"), text(context, "transaction.beneficiaryBankCountry"),
                 text(context, "transaction.beneficiaryRegion"), amount(context), required(context, "transaction.paymentType"),
-                required(context, "transaction.clientSegment"), decisionTime, rule);
+                required(context, "transaction.clientSegment"), text(context, "transaction.flowCategory"), decisionTime, rule);
         if (!result.scored()) throw new IllegalStateException("字段 " + FIELD_CODE + "：" + result.message());
         List<Map<String, Object>> rows = new ArrayList<>();
         java.util.Set<String> hitCodes = result.groups().stream().filter(g -> Boolean.TRUE.equals(g.matched())).map(ScoreResult.GroupOutcome::groupCode)

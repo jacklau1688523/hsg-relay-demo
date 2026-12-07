@@ -632,6 +632,12 @@
                                     <div class="field"><label for="scoreSimSegment">客户分层 *</label><input id="scoreSimSegment" value="STANDARD"
                                                                                                         maxlength="32"
                                                                                                         required></div>
+                                    <div class="field"><label for="scoreSimFlow">流转类别（可为空）</label><select id="scoreSimFlow">
+                                        <option value="">不上送</option>
+                                        <option selected>STANDARD</option>
+                                        <option>PSP</option>
+                                        <option>WEB3</option>
+                                    </select></div>
                                     <div class="field wide"><label for="scoreSimAt">模拟当前时间（HKT）</label><input id="scoreSimAt"
                                                                                                                 type="datetime-local"
                                                                                                                 step="60"></div>
@@ -703,7 +709,7 @@
     groupPrefix: 'C8-GROUP', defaultScope: 'SELECTED', newGroupScore: 100, scoreLabel: '奖励分', ruleName: 'C8',
     publishedNotice: '还没有已发布的 C8 评分规则：所有候选的 C8 偏好得分按 0 分处理，不剔除候选。旧的合作方偏好规则在系统启动时迁移为 v1；如需修改请在上方配置评分组并发布。',
     emptyNotice: '草稿里没有评分组。发布后所有候选的 C8 偏好得分都是 0 分（候选仍参与排序）。',
-    simFields: ['scoreSimProvider', 'scoreSimCurrency', 'scoreSimCountry', 'scoreSimRegion', 'scoreSimAmount', 'scoreSimType', 'scoreSimSegment', 'scoreSimAt'],
+    simFields: ['scoreSimProvider', 'scoreSimCurrency', 'scoreSimCountry', 'scoreSimRegion', 'scoreSimAmount', 'scoreSimType', 'scoreSimSegment', 'scoreSimFlow', 'scoreSimAt'],
     simRequest: () => c8SimRequest(), showTab: name => c8ShowTab(name), render: (r, requested, compact, input) => c8RenderSimulation(r, input),
     cards: published => c8RenderScoreCards(published)
 };</script>

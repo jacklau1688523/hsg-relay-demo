@@ -290,6 +290,32 @@ class C8ScoreRuleTest {
     }
 
     @Test
+    void requestedFlowCategoryIsAConditionInput() {
+        // 评分组条件引用 flowCategory：取值是路由请求上送的流转类别（与 C1 同一口径），不是客户档案里的类别
+        ObjectNode rule = rule();
+        group(rule, "FLW", "FLW", 1, 30, field("flowCategory", "EQ", "PSP"), "PROV-T1");
+        var view = manual(rule);
+        BigDecimal usd = new BigDecimal("1000");
+        assertThat(scoring.evaluate("PROV-T1", "USD", "CN", null, usd, "TRADE", "STANDARD", "PSP", T, view).score()).isEqualTo(30);
+        assertThat(scoring.evaluate("PROV-T1", "USD", "CN", null, usd, "TRADE", "STANDARD", "STANDARD", T, view).score()).isZero();
+        // 没有上送：条件不成立，不得 0 分以外的结果；旧签名（不带流转类别）等同于没有上送
+        var none = scoring.evaluate("PROV-T1", "USD", "CN", null, usd, "TRADE", "STANDARD", null, T, view);
+        assertThat(none.score()).isZero();
+        assertThat(outcome(none, "FLW").matched()).isFalse();
+        assertThat(scoring.evaluate("PROV-T1", "USD", "CN", null, usd, "TRADE", "STANDARD", T, view).score()).isZero();
+
+        // 页面试算输入：流转类别可选；上送了就去掉首尾空白，非法取值拒绝
+        var psp = C8ScoreService.validate(new C8ScoreService.Input("PROV-T1", "USD", "CN", null, usd, "TRADE", "STANDARD", " PSP ", TZ));
+        assertThat(psp.flowCategory()).isEqualTo("PSP");
+        assertThat(C8ScoreService.validate(new C8ScoreService.Input("PROV-T1", "USD", "CN", null, usd, "TRADE", "STANDARD", TZ)).flowCategory()).isNull();
+        assertThatThrownBy(() -> C8ScoreService.validate(new C8ScoreService.Input("PROV-T1", "USD", "CN", null, usd, "TRADE", "STANDARD", "CRYPTO", TZ)))
+                .hasMessageContaining("流转类别无效");
+        // 草稿试算同样按上送的流转类别判断
+        assertThat(scoring.simulateDraft(psp, rule).score().score()).isEqualTo(30);
+        assertThat(scoring.simulateDraft(new C8ScoreService.Input("PROV-T1", "USD", "CN", null, usd, "TRADE", "STANDARD", "STANDARD", TZ), rule).score().score()).isZero();
+    }
+
+    @Test
     void emptyFieldMeansNoRestrictionAndWildcardIsAll() {
         // 未配置国家 / 地区的交易：条件比较不成立（不是通配）
         ObjectNode rule = rule();

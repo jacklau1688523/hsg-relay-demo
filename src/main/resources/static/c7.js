@@ -332,7 +332,7 @@ $('chainForm').onsubmit = async e => {
             paymentId: 'C7-PREVIEW', clientId: $('chClient').value.trim(), debitCurrency: $('chDebit').value, paymentCurrency: $('chPayment').value,
             amount: Number($('chAmount').value), beneficiaryBankCountry: $('chCountry').value.trim(), beneficiaryAddressCountry: $('chCountry').value.trim(),
             beneficiaryBankBic: $('chBic').value.trim(), chargeOption: $('chCharge').value, orderingCountry: 'HK', clientCountry: 'HK',
-            directorUboNationalities: [], paymentType: $('chType').value, clientSegment: $('chSegment').value,
+            directorUboNationalities: [], paymentType: $('chType').value, clientSegment: $('chSegment').value, flowCategory: $('chFlow').value,
             requestedValueDate: $('chValueDate').value || null, at
         };
         const r = await api('/c7/simulate-chain', {method: 'POST', body: JSON.stringify(req)});

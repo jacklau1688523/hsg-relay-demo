@@ -25,7 +25,7 @@ import java.util.List;
 /**
  * C8 偏好评分所需的元数据与旧偏好规则的一次性迁移（幂等——已存在的一律不覆盖，只补缺失；每补一条写一行审计）。
  * <ol>
- *   <li>字段：元数据中心已有的 paymentCurrency / beneficiaryBankCountry / beneficiaryRegion / amountUsd / clientSegment 直接复用（不重复注册），
+ *   <li>字段：元数据中心已有的 paymentCurrency / beneficiaryBankCountry / beneficiaryRegion / amountUsd / clientSegment / flowCategory 直接复用（不重复注册），
  *       只在「适用规则」里缺少 C8 时追加 C8；缺失的 providerCode（CANDIDATE）与 transactionType（CONTEXT）按现有字段解析方式登记；</li>
  *   <li>迁移：旧的「合作方偏好规则」（RoutingConfig.preferences，合作方详情里维护的七个条件）→ C8 评分组（SUM_MATCH）v1。
  *       每条旧规则一个评分组：适用合作方 = 旧规则的合作方（SELECTED），条件 = 非空条件按 AND 组合，奖励分 = 旧奖励分；
@@ -64,6 +64,8 @@ public class C8ScoreMetadataSeed {
             ensureC8Allowed(fields, audit, json, C8ScoreService.FIELD_REGION);
             ensureC8Allowed(fields, audit, json, C8ScoreService.FIELD_AMOUNT_USD);
             ensureC8Allowed(fields, audit, json, C8ScoreService.FIELD_SEGMENT);
+            // 流转类别：元数据中心已登记（名称「客户流转类别」，C1 用），只在「适用规则」里追加 C8，不改名称 / 类型 / 运算符
+            ensureC8Allowed(fields, audit, json, C8ScoreService.FIELD_FLOW_CATEGORY);
             migrateLegacyPreferences(audit, json, scoreRules, routing);
         };
     }

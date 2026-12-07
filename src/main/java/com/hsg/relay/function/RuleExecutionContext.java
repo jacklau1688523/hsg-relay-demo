@@ -45,7 +45,11 @@ public final class RuleExecutionContext {
     public record Path(String name, Group group, String type, String label) {
     }
 
-    /** C1 执行器登记的取值路径（代码级白名单，不从请求或配置读取）。 */
+    /**
+     * C1 执行器登记的取值路径（代码级白名单，不从请求或配置读取）。
+     * candidate.flowCategory 是执行器逐个流转类别求值时的当前类别；transaction.flowCategory 是本次请求上送的流转类别
+     * （请求没有上送时为空）。请求上送了流转类别时执行器只判断这一类，两者相同。
+     */
     public static final List<Path> C1_PATHS = List.of(
             new Path("candidate.providerCode", Group.CANDIDATE, "STRING", "候选合作方编码"),
             new Path("candidate.flowCategory", Group.CANDIDATE, "STRING", "当前流转类别"),
@@ -53,6 +57,7 @@ public final class RuleExecutionContext {
             new Path("transaction.paymentCurrency", Group.TRANSACTION, "STRING", "交易币种"),
             new Path("transaction.beneficiaryBankCountry", Group.TRANSACTION, "STRING", "受益行国家"),
             new Path("transaction.amountUsd", Group.TRANSACTION, "DECIMAL", "本笔金额 USD"),
+            new Path("transaction.flowCategory", Group.TRANSACTION, "STRING", "流转类别"),
             new Path("context.decisionTime", Group.CONTEXT, "DATE", "决策时间"),
             new Path("context.monthKey", Group.CONTEXT, "STRING", "决策月份 YYYY-MM"),
             new Path("context.ruleCode", Group.CONTEXT, "STRING", "规则编码"));

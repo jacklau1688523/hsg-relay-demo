@@ -139,6 +139,8 @@ C1 MySQL 数据库，自动更新会增加 `relay_rule_field.value_options` 列�
 
 2026-12-07（C2 全局附加条件的根条件组按「任一命中 OR」合并）：C2 全局附加条件（`/api/c2/condition`）是制裁及监管限制的命中条件，交易命中即 C2 不通过（`C2_CONDITION_NOT_MET`），未命中才通过。多个根条件组是各自独立的限制，任一根条件组命中即命中，所以根条件组之间固定按 OR 合并；需要同时满足才命中的条件写在同一个根条件组的子条件组里（组内仍是 AND / OR）。此前页面保存的虚拟组固定带 `logic:'AND'`，执行时按它整体合并，「国籍属于 KG/RU」和「国籍 = CN」这样的两条限制永远不能同时成立，命中条件形同虚设（国籍为 CN 时逐项求值第 2 项为 true，整体却「未命中」）。现在 `RegulatoryTrigger.forProvider` 合并根条件组时固定用 OR、不采用落库的 `logic`，已保存的配置不需要重新保存；页面（`c2-conditions.js`）保存的虚拟组改为 `logic:'OR'`，根条件组区的提示改为「任一命中 OR（任一根条件组命中即 C2 不通过）」，面板说明同步更新。适用合作方过滤不变：不适用当前候选合作方的根组照旧跳过，全部不适用视为未命中。测试：`C2ServiceTest.globalRootGroupsAreJoinedByOrSoAnyHitFailsC2`（落库 logic=AND 的两个根条件组：只有第 2 组命中 / 只有第 1 组命中均不通过，两组都未命中通过，两组都不适用的合作方通过）、`RegulatoryTriggerTest.rootGroupsAreJoinedByOrRegardlessOfStoredLogic`（合并后固定为 OR、跳过不适用的根组、全部不适用返回 null）。
 
+2026-12-07（Check 页的「流转类别」按请求上送判断）：`/routing.html` 的「流转类别 `flowCategory`」此前只停留在页面输入——`RoutingService.Request` 没有这个字段（Jackson 反序列化时直接丢弃），C1 仍按客户档案里的流转类别逐类判断，页面选 PSP / WEB3 结果不变。现在请求可上送 `flowCategory`（STANDARD / PSP / WEB3，忽略首尾空白；非法取值返回 `INVALID_REQUEST`「流转类别无效」）：上送时 C1 只按这一类判断——全局准入条件里的 `flowCategory` 字段、受控路径 `transaction.flowCategory`（`C1_PATHS` 新增）/ `candidate.flowCategory`、合作方准入规则 / 个案审批 / MTD 的匹配都用请求值，不再读客户档案；没有上送时保持原有口径（读客户档案逐类判断，C1 业务准入页和 `/api/c1/simulate` 的旧调用不变，`/api/c1/simulate` 也可以带可选的 `flowCategory`）。请求值不与客户档案核对，以请求为准。C8 评分组条件可引用 `flowCategory`（同一请求值；没有上送时为空、条件不成立），`/c8.html` 试算表单增加「流转类别」下拉，启动时在字段库 `flowCategory` 的「适用规则」里追加 C8（幂等，写审计）；`/c7.html` 全链路试算表单同步增加「流转类别」；`/routing.html` 的「流转类别」改为下拉。测试：`C1ServiceTest` 新增 4 项（请求类别驱动准入匹配、全局条件字段、`transaction.flowCategory` 路径、校验与 JSON 绑定），`RoutingServiceTest` 新增 2 项（请求类别驱动 C1、非法取值 `INVALID_REQUEST`），`C8ScoreRuleTest` 新增 1 项（评分组条件引用 `flowCategory`），`FunctionMetadataApiTest` 的 C1 路径清单同步为 10 条。
+
 2026-11-24（附加触发条件与菜单位置）：C2 模拟页新增「① 触发条件：按字段库构建」，各页侧边栏的「监管路由规则」入口移到「合作方管理」下方（17 个页面）。全套216项测试通过（新增14项）：
 `C2RegulatoryRuleTest` 新增7项覆盖附加条件收窄规则、缺值按未触发并附说明、失效条件仍触发并报告问题、布尔 / 数字叶子按字段类型比较、九个固定输入不被 `variables`
 覆盖、非法条件 / 未知规则 / 版本过期被拒绝、范围与标签的修改不改动附加条件且可清除；`C2RegulatoryControllerTest` 新增3项覆盖试算按元数据中心校验、保存 / 列表 / 求值 /
@@ -186,7 +188,7 @@ Check 页三个页面的侧边栏顺序在浏览器里核对，17 个页面的�
 ### 重要：C1 规则约束
 
 - 客户分类状态不在 Java 中写死；它与交易字段、函数结果一起代入 C1 页面保存的全局准入表达式。表达式不满足时过滤，满足时继续后续 C1 流程。
-- 流转类别多选：所有流转类别必须分别通过；无类别按 STANDARD。
+- 流转类别多选：所有流转类别必须分别通过；无类别按 STANDARD。C1–C10 Check 请求上送了 `flowCategory` 时只判断这一类、以请求为准（不读客户档案，见文首 2026-12-07 更新记录）。
 - 按币种+国家精确性选最高优先级：精确+精确 > 精确+ALL > ALL+精确 > ALL+ALL。
 - 无匹配默认拒绝，`EXCLUDE` 禁止；CASE_BY_CASE 只检查有效审批；`ACCEPT` 有上限则查实时 MTD。
 - C1 内部遇第一失败即返回；完整 RELAY 系统应继续检查 C2/C3/C4/C6/C10，以记录候选全部失败原因。
@@ -195,8 +197,8 @@ Check 页三个页面的侧边栏顺序在浏览器里核对，17 个页面的�
 
 **全局过滤条件的取值与不命中处理：**
 
-- 全局条件是 C1 的候选准入门槛：对客户的每个流转类别求值，任一类别不满足即返回 `C1_CONDITION_NOT_MATCHED`；全部满足才进入准入规则匹配。
-- `flowCategory`、`paymentCurrency`、`beneficiaryBankCountry`、`amountUsd` 四个交易要素固定取自模拟表单（客户档案的流转类别、交易币种、受益行国家、本笔金额 USD），不能用 `variables` 覆盖；其余 C1 字段的取值来自模拟请求的 `variables`（字段编码 → 值）。
+- 全局条件是 C1 的候选准入门槛：对客户的每个流转类别求值，任一类别不满足即返回 `C1_CONDITION_NOT_MATCHED`；全部满足才进入准入规则匹配（请求上送了流转类别时只对这一个类别求值）。
+- `flowCategory`、`paymentCurrency`、`beneficiaryBankCountry`、`amountUsd` 四个交易要素固定取自模拟请求（流转类别：请求上送时取请求值，否则取客户档案；交易币种、受益行国家、本笔金额 USD 取请求值），不能用 `variables` 覆盖；其余 C1 字段的取值来自模拟请求的 `variables`（字段编码 → 值）。
 - C1 模拟面板为字段库里其余已启用的 C1 字段自动生成取值控件：有可选值 → 下拉（首项「（不提供）」，默认选中第一个可选值）；数字 → 数字输入框；布尔 → true / false 下拉；其它 → 文本框。选「（不提供）」或留空的字段不提交。
 - 全局条件引用字段本次没有取值时按**未命中**处理，并在「C1 过滤条件 <流转类别>」步骤说明；条件保存后字段被停用、不再适用 C1 或值不再合法时，执行会明确报出全局条件已失效，要求重新保存，避免静默改变过滤语义。
 - 已保存的条件引用了当前不可用的字段时，条件编辑器会把该条件换成第一个可用字段并在表达式区提示；条件值已不在可选值中时，下拉原样列出该值并标注「已不在可选值中」，不会悄悄改成其它值。两种情况都需核对后重新保存。
@@ -239,8 +241,8 @@ C1 全局过滤条件树支持三类节点：函数库的业务函数既可以�
 **参数解析（只允许受控取值路径或字面量）：**
 
 - 参数声明以 Java Handler 为准（参数编码、类型 STRING / INTEGER / DECIMAL / BOOLEAN / DATE、来源 CANDIDATE / TRANSACTION / CONTEXT、是否必填），选择器和保存校验都按它读取，函数库里登记的参数不参与校验。
-- 每个参数的取值说明只有两种：受控路径（`"$candidate.providerCode"`）或字面量（按参数类型校验）。路径是代码级白名单 `RuleExecutionContext.C1_PATHS`，共 9 条：`candidate.providerCode`、`candidate.flowCategory`、
-  `transaction.clientId`、`transaction.paymentCurrency`、`transaction.beneficiaryBankCountry`、`transaction.amountUsd`、`context.decisionTime`、`context.monthKey`、`context.ruleCode`，取值全部来自本次 C1 判定请求，
+- 每个参数的取值说明只有两种：受控路径（`"$candidate.providerCode"`）或字面量（按参数类型校验）。路径是代码级白名单 `RuleExecutionContext.C1_PATHS`，共 10 条：`candidate.providerCode`、`candidate.flowCategory`、
+  `transaction.clientId`、`transaction.paymentCurrency`、`transaction.beneficiaryBankCountry`、`transaction.amountUsd`、`transaction.flowCategory`（本次请求上送的流转类别，没有上送时为空）、`context.decisionTime`、`context.monthKey`、`context.ruleCode`，取值全部来自本次 C1 判定请求，
   条件配置覆盖不了。不做表达式求值，也不能借参数调用任何 Java 方法、SQL 或命令。
 - 路径的类型和来源须与参数声明一致（例如 `providerCode` 只能绑定 STRING / CANDIDATE 的路径）；以 `$` 开头但没有登记的路径直接报错，不会当成字面量。校验顺序：未知参数 → 缺少必填参数 → 路径 / 字面量的类型与来源。
 - 默认绑定：Handler 可为可选参数声明默认路径（`decisionTime` → `context.decisionTime`、`monthKey` → `context.monthKey`），没有配置时在执行前补上（系统必检同样适用）；选择器另外按「同来源、同类型、且末段与参数同名」的路径预填
@@ -582,11 +584,16 @@ ALL，手续费 rate 为小数（0.001 即0.1%），hkdRates
   "clientCountry": "HK",
   "directorUboNationalities": [],
   "paymentType": "TRADE",
-  "clientSegment": "STANDARD",
+  "flowCategory": "STANDARD",
   "requestedValueDate": "2026-11-20",
   "at": "2026-11-20T10:00:00+08:00"
 }
 ```
+
+`flowCategory`（流转类别，STANDARD / PSP / WEB3，忽略首尾空白）由请求上送：C1 只按它判断准入（全局准入条件里的 `flowCategory` 字段、受控路径
+`transaction.flowCategory` / `candidate.flowCategory`、准入规则 / 个案审批 / MTD 的匹配），C8 评分组的条件也可以引用它；不与客户档案核对，以请求为准。没有上送时 C1
+读取客户档案里的流转类别逐类判断（原口径，C1 业务准入页不受影响）；非法取值返回 `INVALID_REQUEST`「流转类别无效」。`clientSegment`（客户分层）仍可选上送，只作为 C8
+条件字段 `clientSegment` 的取值。
 
 默认场景推荐 Wise。扣账币种改为 HKD，时间改为 `2026-11-21T10:00:00+08:00`，返回 `FX_WINDOW_CLOSED`，下一窗口为 11月23日09:
 00。扣账 HKD、交易 EUR 返回 `NO_FX_VENUE`。
@@ -594,7 +601,7 @@ ALL，手续费 rate 为小数（0.001 即0.1%），hkdRates
 ### 当前范围与验证
 
 这是可运行的完整 C1–C10 **路由计算演示**。真实 HSG 汇率/余额/用量接口、交易幂等资金占用与取消释放、NEW/RERUN
-的占用排除、强制运营审核工作流及最终支付发送仍需接入。当前不提供真实交易提交接口。请求中的客户号会查询本地分类及流转类别，国籍仍为试算输入。
+的占用排除、强制运营审核工作流及最终支付发送仍需接入。当前不提供真实交易提交接口。请求中的客户号会查询本地客户档案（分类状态；没有上送 `flowCategory` 时也读取档案里的流转类别），国籍仍为试算输入。
 
 2026-11-20 已通过 Maven 测试24项（C1 4项、C2 4项、全流程16项），并验证实际 HTTP 路由、周末外汇关闭及无外汇渠道场景。本机 Chrome
 页面实测通过：正常路由、周末 REFER、从 C1 导航到路由页；无前端 JavaScript 异常。
@@ -885,6 +892,8 @@ HKD→AUD 20,000 周六，PROVIDER 35＋20＝55bp → 100＋561＝HKD 661。
 
 计算由 `C8Calculator` 供独立试算与全流程路由共用（路由内原内联匹配已改为同一计算器）：文本条件空/ALL
 视为通配；指定地区仅在交易携带相同地区编码时命中；金额上下限按美元等价闭区间比较。
+
+**流转类别条件**（2026-12-07）：评分组条件可以引用字段 `flowCategory`，取值是路由请求上送的流转类别（STANDARD / PSP / WEB3，与 C1 判断准入用的是同一个请求值）；没有上送时为空，条件不成立（按 nil 比较）。`/c8.html` 试算表单新增「流转类别」下拉（可选「不上送」），草稿试算 / 已发布试算 / 历史回放都按它判断。启动时在字段库 `flowCategory` 的「适用规则」里追加 C8（幂等，写审计），名称「客户流转类别」和运算符 EQ / NE 不变。
 
 接口：
 

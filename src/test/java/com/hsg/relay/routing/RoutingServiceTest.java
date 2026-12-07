@@ -126,6 +126,38 @@ class RoutingServiceTest {
     }
 
     @Test
+    void requestFlowCategoryDrivesC1InsteadOfClientProfile() {
+        // C10002 档案流转类别 STANDARD：没有上送时按档案判断，PROV-T1 的 STANDARD 规则是 ACCEPT
+        var fromProfile = candidate(run(), "PROV-T1").checks.get(0);
+        assertThat(fromProfile.code()).isEqualTo("C1");
+        assertThat(fromProfile.passed()).isTrue();
+        assertThat(fromProfile.detail().toString()).contains("4. 规则匹配 STANDARD").contains("流转类别读取客户档案");
+
+        // 上送 PSP：C1 按 PSP 判断（PROV-T1 的 PSP 规则是 EXCLUDE、PROV-W 没有 PSP 规则），页面上的「流转类别」不再被忽略
+        req.put("flowCategory", "PSP");
+        var r = run();
+        var psp = candidate(r, "PROV-T1").checks.get(0);
+        assertThat(psp.code()).isEqualTo("C1");
+        assertThat(psp.passed()).isFalse();
+        assertThat(psp.reasons()).containsExactly("APPETITE_EXCLUDED");
+        assertThat(psp.detail().toString()).contains("流转类别取自本次请求：PSP").contains("4. 规则匹配 PSP");
+        assertThat(candidate(r, "PROV-W").checks.get(0).reasons()).containsExactly("APPETITE_NOT_SET");
+        assertThat(r.messages()).anySatisfy(m -> assertThat(m).contains("流转类别 PSP 取自请求"));
+        // 上送 WEB3（C10002 档案里没有这一类）：同样以请求为准
+        req.put("flowCategory", "WEB3");
+        assertThat(candidate(run(), "PROV-T1").checks.get(0).reasons()).containsExactly("APPETITE_EXCLUDED");
+    }
+
+    @Test
+    void invalidRequestFlowCategoryIsRejected() {
+        req.put("flowCategory", "CRYPTO");
+        var r = run();
+        assertThat(r.reasonCode()).isEqualTo("INVALID_REQUEST");
+        assertThat(r.candidates()).isEmpty();
+        assertThat(r.messages()).anySatisfy(m -> assertThat(m).contains("流转类别无效"));
+    }
+
+    @Test
     void incompleteClassificationIsHandledByConfiguredC1Rules() {
         req.put("clientId", "C10003");
         assertThat(run().reasonCode()).isNotEqualTo("CLIENT_NOT_CLASSIFIED");

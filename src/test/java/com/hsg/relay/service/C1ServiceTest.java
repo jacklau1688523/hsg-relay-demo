@@ -406,4 +406,118 @@ class C1ServiceTest {
         exclusions.saveAndFlush(expired);
         assertThat(service.evaluate(new C1Service.Simulation("C10003", "PROV-HO", "USD", "KG", new BigDecimal("100"))).reasonCode()).isEqualTo("PASS");
     }
+
+    // ---------- 请求上送的流转类别（C1–C10 Check 页）：只按这一类判断，不再读客户档案 ----------
+
+    @Test
+    @Transactional
+    void requestedFlowCategoryDrivesAppetiteMatchingInsteadOfClientProfile() {
+        // 客户 C10002 档案里的流转类别是 STANDARD：没有上送时沿用档案，命中 PROV-W 的 STANDARD 规则
+        var fromProfile = service.evaluate(new C1Service.Simulation("C10002", "PROV-W", "USD", "US", new BigDecimal("100")));
+        assertThat(fromProfile.reasonCode()).isEqualTo("PASS");
+        assertThat(fromProfile.matchedRuleAction()).isEqualTo("ACCEPT");
+        assertThat(fromProfile.steps()).anySatisfy(step -> {
+            assertThat(step.step()).isEqualTo("1. 客户档案");
+            assertThat(step.detail()).contains("流转类别读取客户档案：STANDARD");
+        });
+
+        // 上送 PSP：只按 PSP 判断，PROV-W 没有 PSP 准入规则 → 默认拒绝；不会回落到档案里的 STANDARD
+        var psp = service.evaluate(new C1Service.Simulation("C10002", "PROV-W", "USD", "US", new BigDecimal("100"), null, "PSP"));
+        assertThat(psp.reasonCode()).isEqualTo("APPETITE_NOT_SET");
+        assertThat(psp.steps()).anySatisfy(step -> {
+            assertThat(step.step()).isEqualTo("失败原因");
+            assertThat(step.detail()).contains("PSP 无有效准入配置");
+        });
+        assertThat(psp.steps()).anySatisfy(step -> {
+            assertThat(step.step()).isEqualTo("1. 客户档案");
+            assertThat(step.detail()).contains("流转类别取自本次请求：PSP").contains("客户档案：STANDARD");
+        });
+        assertThat(psp.steps()).noneSatisfy(step -> assertThat(step.step()).contains("STANDARD"));
+
+        // 客户 C10001 档案是 PSP（会被 PROV-T1 拒绝）：上送 STANDARD 后以请求为准——规则匹配、MTD 都按 STANDARD
+        assertThat(service.evaluate(new C1Service.Simulation("C10001", "PROV-T1", "USD", "KG", new BigDecimal("100"))).reasonCode()).isEqualTo("APPETITE_EXCLUDED");
+        var standard = service.evaluate(new C1Service.Simulation("C10001", "PROV-T1", "USD", "KG", new BigDecimal("100"), null, "STANDARD"));
+        assertThat(standard.reasonCode()).isEqualTo("PASS");
+        assertThat(standard.matchedRuleAction()).isEqualTo("ACCEPT");
+        assertThat(standard.steps()).anySatisfy(step -> {
+            assertThat(step.step()).isEqualTo("4. 规则匹配 STANDARD");
+            assertThat(step.status()).isEqualTo("PASS");
+        });
+        assertThat(standard.functionCalls()).anySatisfy(call -> {
+            assertThat(call.functionCode()).isEqualTo("getProviderMtd");
+            assertThat(call.arguments()).containsEntry("flowCategory", "STANDARD");
+        });
+    }
+
+    @Test
+    @Transactional
+    void requestedFlowCategoryIsAvailableToTheGlobalCondition() {
+        // 全局准入条件里直接用 flowCategory 字段：取值是本次请求上送的类别
+        globalConditions.save(new C1ConditionService.Input(true, new ExpressionService.Node("AND", List.of(
+                new ExpressionService.Node(null, null, "flowCategory", "EQ", "PSP")), null, null, null), null));
+
+        // 请求 PSP：全局条件满足，继续按 PSP 匹配准入规则（PROV-T1 的 PSP 规则是 EXCLUDE），虽然 C10002 的档案是 STANDARD
+        var psp = service.evaluate(new C1Service.Simulation("C10002", "PROV-T1", "USD", "KG", new BigDecimal("100"), null, "PSP"));
+        assertThat(psp.reasonCode()).isEqualTo("APPETITE_EXCLUDED");
+        assertThat(psp.steps()).anySatisfy(step -> {
+            assertThat(step.step()).isEqualTo("2. C1 准入条件 PSP");
+            assertThat(step.status()).isEqualTo("PASS");
+        });
+        // 请求 STANDARD，或没有上送（沿用档案 STANDARD）：全局条件不满足 → 过滤
+        assertThat(service.evaluate(new C1Service.Simulation("C10002", "PROV-T1", "USD", "KG", new BigDecimal("100"), null, "STANDARD")).reasonCode())
+                .isEqualTo("C1_CONDITION_NOT_MATCHED");
+        assertThat(service.evaluate(new C1Service.Simulation("C10002", "PROV-T1", "USD", "KG", new BigDecimal("100"))).reasonCode())
+                .isEqualTo("C1_CONDITION_NOT_MATCHED");
+    }
+
+    @Test
+    @Transactional
+    void requestedFlowCategoryIsRegisteredAsTransactionPath() {
+        globalConditions.save(new C1ConditionService.Input(true, new ExpressionService.Node("AND", List.of(
+                new ExpressionService.Node(null, null, "paymentCurrency", "EQ", "USD")), null, null, null), null));
+        // 求值日志的 TRANSACTION 组里能看到 transaction.flowCategory（函数参数绑定 $transaction.flowCategory 从这里取值）
+        Logger logger = (Logger) LoggerFactory.getLogger(ExpressionService.class);
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        Level level = logger.getLevel();
+        boolean additive = logger.isAdditive();
+        logger.addAppender(events);
+        logger.setAdditive(false);
+        logger.setLevel(Level.DEBUG);
+        events.start();
+        try {
+            service.evaluate(new C1Service.Simulation("C10002", "PROV-W", "USD", "US", new BigDecimal("100"), null, "PSP"));
+            assertThat(events.list).extracting(ILoggingEvent::getFormattedMessage)
+                    .anySatisfy(trace -> assertThat(trace).contains("[TRANSACTION 当前支付交易的数据]")
+                            .contains("transaction.flowCategory = PSP\n"));
+            // 没有上送：路径仍登记在 TRANSACTION 组，只是没有取值
+            events.list.clear();
+            service.evaluate(new C1Service.Simulation("C10002", "PROV-W", "USD", "US", new BigDecimal("100")));
+            assertThat(events.list).extracting(ILoggingEvent::getFormattedMessage)
+                    .anySatisfy(trace -> assertThat(trace).contains("transaction.flowCategory = ").doesNotContain("transaction.flowCategory = PSP"));
+        } finally {
+            logger.detachAppender(events);
+            logger.setLevel(level);
+            logger.setAdditive(additive);
+            events.stop();
+        }
+    }
+
+    @Test
+    void requestedFlowCategoryIsValidatedAndBoundFromJson() throws Exception {
+        // 去首尾空白；空白视为没有上送；非法取值直接报错，不猜测、不回落到客户档案
+        assertThat(C1Service.requestedFlowCategory(" PSP ")).isEqualTo("PSP");
+        assertThat(C1Service.requestedFlowCategory(" ")).isNull();
+        assertThat(C1Service.requestedFlowCategory(null)).isNull();
+        assertThatThrownBy(() -> C1Service.requestedFlowCategory("CRYPTO")).hasMessageContaining("流转类别无效");
+        assertThatThrownBy(() -> service.evaluate(new C1Service.Simulation("C10002", "PROV-W", "USD", "US", BigDecimal.TEN, null, "crypto")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("流转类别无效");
+
+        // C1 页面的 JSON 请求体：flowCategory 可选；带兼容构造器的 record 仍按规范构造器绑定
+        String body = "{\"clientId\":\"C10002\",\"providerCode\":\"PROV-W\",\"paymentCurrency\":\"USD\",\"beneficiaryBankCountry\":\"US\",\"amountUsd\":100";
+        assertThat(json.readValue(body + ",\"flowCategory\":\"PSP\"}", C1Service.Simulation.class).flowCategory()).isEqualTo("PSP");
+        var legacy = json.readValue(body + "}", C1Service.Simulation.class);
+        assertThat(legacy.flowCategory()).isNull();
+        assertThat(legacy.variables()).isNull();
+        assertThat(legacy.amountUsd()).isEqualByComparingTo("100");
+    }
 }

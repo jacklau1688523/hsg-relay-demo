@@ -31,19 +31,20 @@ function c8RenderScoreCards(published) {
         + groups.map(g => `<div class="scorecard"><span>${esc(g.name)}</span><b>＋${g.result.score} 分</b><span>${esc(g.groupCode)} · ${g.providerScope === 'SELECTED' ? '合作方 ' + esc((g.providerCodes || []).join('、')) : '全部合作方'}${g.condition ? '' : ' · <span class="badge warn">无条件奖励</span>'}</span></div>`).join('');
 }
 
-// 试算交易表单的取值（金额为美元等价金额）。时间留空取当前时间（服务端按决策时间取生效版本）
+// 试算交易表单的取值（金额为美元等价金额）。时间留空取当前时间（服务端按决策时间取生效版本）；流转类别选「不上送」时为 null
 const c8SimRequest = () => ({
     providerCode: $('scoreSimProvider').value, paymentCurrency: $('scoreSimCurrency').value,
     beneficiaryBankCountry: $('scoreSimCountry').value.trim().toUpperCase() || null,
     beneficiaryRegion: $('scoreSimRegion').value.trim().toUpperCase() || null,
     amountUsd: $('scoreSimAmount').value === '' ? null : Number($('scoreSimAmount').value),
     paymentType: $('scoreSimType').value, clientSegment: $('scoreSimSegment').value.trim(),
+    flowCategory: $('scoreSimFlow').value || null,
     at: $('scoreSimAt').value ? $('scoreSimAt').value + '+08:00' : null
 });
 // 进入历史版本页签：标明回放会用哪笔试算交易（表单在「偏好评分规则」页签）
 function c8HistoryTabShown() {
     const value = id => $(id).value.trim() || null;
-    $('scoreReplayInput').textContent = `回放使用的试算交易（取自「偏好评分规则」页签右侧的表单，在这里改不了）：${$('scoreSimProvider').value} · ${value('scoreSimCurrency')} · 国家 ${value('scoreSimCountry') || '—'} · 地区 ${value('scoreSimRegion') || '—'} · ${value('scoreSimAmount')} USD · ${value('scoreSimType')} · 客户分层 ${value('scoreSimSegment') || '—'} · 模拟时间 ${value('scoreSimAt') || '当前时间'}（HKT）`;
+    $('scoreReplayInput').textContent = `回放使用的试算交易（取自「偏好评分规则」页签右侧的表单，在这里改不了）：${$('scoreSimProvider').value} · ${value('scoreSimCurrency')} · 国家 ${value('scoreSimCountry') || '—'} · 地区 ${value('scoreSimRegion') || '—'} · ${value('scoreSimAmount')} USD · ${value('scoreSimType')} · 客户分层 ${value('scoreSimSegment') || '—'} · 流转类别 ${$('scoreSimFlow').value || '不上送'} · 模拟时间 ${value('scoreSimAt') || '当前时间'}（HKT）`;
 }
 
 const C8_STATUS = {SCORED: '已评分', NOT_PUBLISHED: '评分规则未发布', RULE_DISABLED: '评分规则已停用', ERROR: '评分出错'};
@@ -63,7 +64,7 @@ function c8RenderSimulation(r, input) {
     const in_ = r.input || input || {};
     const head = `<div class="score-result ${scored && s.score === 0 ? 'zero' : ''} compact"><span>C8 偏好评分 · ${esc(r.source || '')}</span><b>${scored ? s.score + ' 分' : '未评分'}</b><small>命中评分组 ${hits.length} 个 · 累计奖励 ${d.rawSum ?? '—'} 分 · 评分上限 ${cap}${d.capped ? ' · 已封顶' : ''} · ${s.ruleVersion == null ? '草稿（无版本号）' : '规则版本 v' + s.ruleVersion} · 仅参与打分 · 不剔除候选</small></div>`;
     const rows = groups.map(g => `<div class="gout${g.matched === true ? 'hit' : g.applicable === false ? ' skipped' : ''}"><span class="gprio">${g.priority}</span><div><b>${esc(g.name)}</b> <span class="muted">${esc(g.groupCode)}</span> · 奖励 ${g.score ?? '—'} 分 · ${verdict(g)}<br><span class="muted">适用合作方：</span>${esc(scopeText(g))} → ${scopeLabel(g)}<br><span class="muted">条件：</span>${g.expression ? `${esc(g.expression)} → ` : ''}<b>${condLabel(g)}</b>${g.note ? `<br><span class="muted">${esc(g.note)}</span>` : ''}</div></div>`).join('');
-    const summary = `<div class="kvsec"><div class="kvtitle">试算交易</div><dl class="kv">${kv('合作方', in_.providerCode)}${kv('交易币种', in_.paymentCurrency)}${kv('受益行国家', in_.beneficiaryBankCountry)}${kv('受益人地区', in_.beneficiaryRegion)}${kv('交易金额 USD', in_.amountUsd)}${kv('交易类型', in_.paymentType)}${kv('客户分层', in_.clientSegment)}</dl>
+    const summary = `<div class="kvsec"><div class="kvtitle">试算交易</div><dl class="kv">${kv('合作方', in_.providerCode)}${kv('交易币种', in_.paymentCurrency)}${kv('受益行国家', in_.beneficiaryBankCountry)}${kv('受益人地区', in_.beneficiaryRegion)}${kv('交易金额 USD', in_.amountUsd)}${kv('交易类型', in_.paymentType)}${kv('客户分层', in_.clientSegment)}${kv('流转类别', in_.flowCategory)}</dl>
         <div class="kvtitle" style="margin-top:10px">累计结果</div><dl class="kv">${kv('命中规则总数', `${hits.length} 个`,`共 ${groups.length} 个启用的评分组${skipped.length ? `，其中 ${skipped.length} 个合作方不适用被跳过` : ''}`)}${kv('命中明细', hits.map(g => `${g.groupCode} ＋${g.score}`).join('；') || '—')}${kv('累计奖励分', d.rawSum ?? '—')}${kv('评分上限', cap)}${kv('最终 C8 得分', scored ? s.score : '—', d.capped ? '累计超过上限，已封顶；命中明细全部保留' : '')}${kv('配置版本', s.ruleVersion == null ? '草稿（无版本号）' : 'v' + s.ruleVersion)}${kv('未命中 / 不适用原因', groups.filter(g => g.matched !== true).map(g => `${g.groupCode}：${g.applicable === false ? '合作方不适用（NOT_APPLICABLE）' : '条件未命中'}`).join('；') || '—')}${kv('错误', '无')}</dl></div>`;
     return head + (groups.length ? `<div class="kvtitle">评分组逐组判断（${r.draft ? '当前页面草稿' : '规则 v' + s.ruleVersion}）</div>` + rows : '<div class="notice warn">这份规则里没有已启用的评分组：所有候选都得 0 分。</div>') + summary + `<div class="notice">${esc(r.note || '')}</div>`;
 }

@@ -22,7 +22,7 @@ const fieldDefs = [
     ['beneficiaryRegion', '受益地区', ''],
     ['clientCountry', '客户国家', 'HK'],
     ['paymentType', '交易类型', 'TRADE', ['TRADE', 'TREASURY', 'INTRAGROUP', 'PAYROLL', 'FEE', 'REFUND', 'OTHER']],
-    ['flowCategory', '流转类别', 'STANDARD'],
+    ['flowCategory', '流转类别', 'STANDARD', ['STANDARD', 'PSP', 'WEB3']],
     ['requestedValueDate', '请求起息日', '', 'date'],
     ['at', '香港模拟时间', '', 'datetime-local'],
     ['intermediaryCountry', '中间银行国家', ''],

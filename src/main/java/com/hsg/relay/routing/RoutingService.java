@@ -73,13 +73,17 @@ public class RoutingService {
     public record ConfigView(long revision, RoutingConfig config) {
     }
 
+    /**
+     * flowCategory：本次交易的流转类别（STANDARD / PSP / WEB3），由请求上送：C1 按它判断准入，C8 把它作为条件输入 transaction.flowCategory。
+     * 没有上送时保持原有口径：C1 读取客户档案里的流转类别逐类判断。
+     */
     public record Request(String paymentId, String clientId, String debitCurrency, String paymentCurrency,
                           BigDecimal amount,
                           String beneficiaryBankCountry, String beneficiaryAddressCountry, String beneficiaryRegion,
                           String beneficiaryBankBic,
                           String chargeOption, String orderingCountry, String clientCountry, String intermediaryCountry,
                           String purpose,
-                          List<String> directorUboNationalities, String paymentType, String clientSegment,
+                          List<String> directorUboNationalities, String paymentType, String flowCategory, String clientSegment,
                           @com.fasterxml.jackson.annotation.JsonAlias("requested_value_date") LocalDate requestedValueDate,
                           ZonedDateTime at, List<String> includeProviders,
                           String nostroAccountId, BigDecimal requiredNostroAmount) {
@@ -334,6 +338,9 @@ public class RoutingService {
         if (r.chargeOption() == null || !Set.of("OUR", "SHA", "BEN").contains(r.chargeOption())) e.add("扣费方式无效");
         if (r.paymentType() == null || !TRANSACTION_TYPES.contains(r.paymentType()))
             e.add("交易类型无效");
+        // 流转类别可以不上送（沿用客户档案）；上送了就必须是合法取值，不猜测、不回落
+        if (r.flowCategory() != null && !r.flowCategory().isBlank() && !C1Service.FLOW_CATEGORIES.contains(r.flowCategory().trim()))
+            e.add("流转类别无效（须为 STANDARD / PSP / WEB3）");
         if (r.includeProviders() != null && r.includeProviders().stream().anyMatch(x -> x == null || !providers.existsById(x)))
             e.add("指定校验的合作方无效");
         return e;
@@ -342,6 +349,8 @@ public class RoutingService {
     private Result evaluate(Request r, ConfigView cv, String id) {
         RoutingConfig cfg = cv.config();
         ZonedDateTime now = r.at() == null ? ZonedDateTime.now(HK) : r.at().withZoneSameInstant(HK);
+        // 请求上送的流转类别（已通过 validateRequest；空白视为没有上送 → null）：C1 只按它判断准入，C8 把它作为条件输入
+        String flowCategory = C1Service.requestedFlowCategory(r.flowCategory());
         BigDecimal amountHkd = r.amount().multiply(rate(cfg, r.paymentCurrency()), MC), usd = amountHkd.divide(rate(cfg, "USD"), MC);
         boolean fx = !r.debitCurrency().equals(r.paymentCurrency());
         // Freeze the balance view once per decision; every candidate sees this same snapshot version.
@@ -377,7 +386,7 @@ public class RoutingService {
                 c.channel = p.channel;
                 c.priority = p.priority;
                 all.add(c);
-                var a = c1.evaluate(new C1Service.Simulation(r.clientId(), p.code, r.paymentCurrency(), r.beneficiaryBankCountry(), usd), now.toLocalDateTime());
+                var a = c1.evaluate(new C1Service.Simulation(r.clientId(), p.code, r.paymentCurrency(), r.beneficiaryBankCountry(), usd, null, flowCategory), now.toLocalDateTime());
                 check(c, "C1", a.passed() ? List.of() : List.of(a.reasonCode()), a);
                 var b = c2.simulate(new C2Service.Simulation(p.code, r.paymentCurrency(), r.debitCurrency(), r.beneficiaryBankCountry(), r.beneficiaryAddressCountry(), r.beneficiaryRegion(), r.orderingCountry(), r.clientCountry(), r.intermediaryCountry(), r.purpose(), r.directorUboNationalities()), now.toLocalDateTime());
                 check(c, "C2", b.passed() ? List.of() : b.hits().isEmpty() ? List.of(b.reasonCode())
@@ -435,7 +444,8 @@ public class RoutingService {
                     if (c5Outcome.scored()) c.scores.put("C5", n(c5Score.score()));
                 }
                 // C8 偏好评分：取决策时间生效的已发布 C8 评分规则（SUM_MATCH），旧的合作方偏好配置不再参与（启动时已迁移为评分组）
-                var c8Score = c8Enabled ? c8Scoring.evaluate(p.code, r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment(), now.toLocalDateTime())
+                // 评分条件的 flowCategory 取请求上送的流转类别（与 C1 同一口径；没有上送时为空）
+                var c8Score = c8Enabled ? c8Scoring.evaluate(p.code, r.paymentCurrency(), r.beneficiaryBankCountry(), r.beneficiaryRegion(), usd, r.paymentType(), r.clientSegment(), flowCategory, now.toLocalDateTime())
                         : skipped(C8ScoreService.RULE_CODE, "C8 评分开关已关闭：不评分");
                 c.c8Status = c8Score.status();
                 c.c8Score = c8Score.score();
@@ -464,7 +474,9 @@ public class RoutingService {
         }
         // 通过全部过滤但 C5 评分不可计算的候选：保留在 candidates 里（passed = true），不参与加权排序，并在结果消息里逐个说明——这不是 C5 剔除
         List<Candidate> unscored = all.stream().filter(c -> c.passed && (c5Enabled ? c.c5Score == null : c.valueDate == null)).toList();
-        List<String> messages = new ArrayList<>(List.of("模拟结果不占用资金或限额；客户分类与流转类别读取本地客户档案；国籍、余额、汇率及累计量为演示输入。"));
+        List<String> messages = new ArrayList<>(List.of("模拟结果不占用资金或限额；客户分类读取本地客户档案；"
+                + (r.flowCategory() == null || r.flowCategory().isBlank() ? "流转类别读取本地客户档案" : "流转类别 " + r.flowCategory().trim() + " 取自请求")
+                + "；国籍、余额、汇率及累计量为演示输入。"));
         for (Candidate c : unscored)
             messages.add(c.providerCode + (c5Enabled
                     ? "：C5 评分不可计算（" + c.c5Status + " — " + c.c5Message + "），保留在候选清单但不参与排序；这不是 C5 剔除候选"

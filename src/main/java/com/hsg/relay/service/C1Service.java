@@ -29,6 +29,8 @@ public class C1Service implements RequiredFunctionProvider {
     private static final Map<String, Object> APPROVAL_ARGUMENTS = Map.of("providerCode", "$candidate.providerCode", "clientId", "$transaction.clientId", "flowCategory", "$candidate.flowCategory");
     private static final Map<String, Object> MTD_ARGUMENTS = Map.of("providerCode", "$candidate.providerCode", "flowCategory", "$candidate.flowCategory");
     private static final Map<String, Object> EXCLUSION_ARGUMENTS = Map.of("providerCode", "$candidate.providerCode", "clientId", "$transaction.clientId");
+    /** 流转类别的取值范围（与准入规则、个案审批、MTD 的流转类别维度一致）。 */
+    public static final Set<String> FLOW_CATEGORIES = Set.of("STANDARD", "PSP", "WEB3");
 
     private final ProviderRepository providers;
     private final AppetiteRepository appetites;
@@ -78,11 +80,20 @@ public class C1Service implements RequiredFunctionProvider {
         return Collections.unmodifiableMap(required);
     }
 
-    // variables：附加条件字段的模拟取值（字段编码 → 值）。除下列固定交易要素外，字段库里启用的 C1 字段都从这里取值。
+    /**
+     * variables：附加条件字段的模拟取值（字段编码 → 值）。除下列固定交易要素外，字段库里启用的 C1 字段都从这里取值。
+     * <p>flowCategory：本次请求上送的流转类别（STANDARD / PSP / WEB3）。上送时 C1 只按这一类判断——全局准入条件里的 flowCategory 字段、
+     * 受控路径 transaction.flowCategory / candidate.flowCategory、合作方准入规则 / 个案审批 / MTD 的匹配都用它，不再读客户档案里的流转类别；
+     * 没有上送（C1 页面等）时沿用客户档案里的流转类别，逐类判断。
+     */
     public record Simulation(String clientId, String providerCode, String paymentCurrency,
-                             String beneficiaryBankCountry, BigDecimal amountUsd, Map<String, Object> variables) {
+                             String beneficiaryBankCountry, BigDecimal amountUsd, Map<String, Object> variables, String flowCategory) {
         public Simulation(String clientId, String providerCode, String paymentCurrency, String beneficiaryBankCountry, BigDecimal amountUsd) {
-            this(clientId, providerCode, paymentCurrency, beneficiaryBankCountry, amountUsd, null);
+            this(clientId, providerCode, paymentCurrency, beneficiaryBankCountry, amountUsd, null, null);
+        }
+
+        public Simulation(String clientId, String providerCode, String paymentCurrency, String beneficiaryBankCountry, BigDecimal amountUsd, Map<String, Object> variables) {
+            this(clientId, providerCode, paymentCurrency, beneficiaryBankCountry, amountUsd, variables, null);
         }
     }
 
@@ -110,6 +121,8 @@ public class C1Service implements RequiredFunctionProvider {
                     .append("｜交易 ").append(context.value("transaction.paymentCurrency"))
                     .append('/').append(context.value("transaction.beneficiaryBankCountry"))
                     .append("｜金额 USD ").append(context.value("transaction.amountUsd"))
+                    // 请求上送了流转类别时在汇总行标明（没有上送时逐类判断，各类别见下面各步骤）
+                    .append(context.value("transaction.flowCategory") == null ? "" : "｜流转类别 " + context.value("transaction.flowCategory") + "（请求）")
                     .append("｜决策时间 ").append(context.value("context.decisionTime"));
             for (Trace step : result.steps())
                 detail.append("\n  [").append(step.status()).append("] ").append(step.step()).append("：").append(step.detail());
@@ -133,11 +146,14 @@ public class C1Service implements RequiredFunctionProvider {
         List<Trace> steps = new ArrayList<>();
         if (req == null || req.amountUsd() == null || req.amountUsd().signum() < 0 || req.clientId() == null || req.providerCode() == null || req.paymentCurrency() == null || req.beneficiaryBankCountry() == null)
             throw new IllegalArgumentException("模拟请求字段缺失或金额无效");
+        String requestedFlow = requestedFlowCategory(req.flowCategory());
         Provider provider = providers.findById(req.providerCode()).orElse(null);
         if (provider == null) throw new IllegalArgumentException("合作方不存在");
         // C1 自身的判断与合作方 LIVE 过滤分开：这里只做 C1。
         // 请求级上下文：本次判定内相同函数 + 相同参数只查询一次；候选合作方、交易要素、决策时间都来自本次请求
         RuleExecutionContext context = RuleExecutionContext.c1(req.providerCode(), req.clientId(), req.paymentCurrency(), req.beneficiaryBankCountry(), req.amountUsd(), now);
+        // 请求上送的流转类别是交易要素：登记为 transaction.flowCategory（没有上送时本次没有取值）
+        if (requestedFlow != null) context.set("transaction.flowCategory", requestedFlow);
         if (!checkSwitches.enabled("C1")) {
             steps.add(new Trace("C1 业务准入", "SKIP", "C1 校验开关已关闭，跳过全部业务准入判断"));
             return complete(true, "SKIPPED", null, null, steps, context);
@@ -147,12 +163,15 @@ public class C1Service implements RequiredFunctionProvider {
             return fail("CLIENT_NOT_FOUND", null, null, steps, context, "客户档案不存在");
         // 客户分类状态不再由执行器硬编码拦截；它作为 clientClassificationStatus 字段注入
         // C1 页面保存的全局准入条件树，由表达式结果决定是否保留候选合作方。
-        steps.add(new Trace("1. 客户档案", "PASS", "已读取客户档案；分类状态由准入条件配置决定：" + client.classificationStatus));
-        List<String> flows = client.flowCategories == null ? List.of() : Arrays.stream(client.flowCategories.split(",")).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
-        if (flows.isEmpty()) flows = List.of("STANDARD");
+        // 流转类别：请求上送了（C1–C10 Check 页的「流转类别」）就只判断这一类；没有上送时沿用客户档案里的全部流转类别，逐类判断
+        List<String> profileFlows = profileFlowCategories(client);
+        List<String> flows = requestedFlow == null ? profileFlows : List.of(requestedFlow);
+        steps.add(new Trace("1. 客户档案", "PASS", "已读取客户档案；分类状态由准入条件配置决定：" + client.classificationStatus
+                + (requestedFlow == null ? "；流转类别读取客户档案：" + String.join("、", profileFlows)
+                : "；流转类别取自本次请求：" + requestedFlow + "（客户档案：" + String.join("、", profileFlows) + "）")));
 
         // 2. 页面配置的是 C1 全局准入条件，不隶属于某一条合作方准入规则。
-        // 每个客户流转类别分别求值；任一类别不满足即过滤该合作方。
+        // 按流转类别逐类求值（请求上送时只有这一类）；任一类别不满足即过滤该合作方。
         // 客户排除默认不由执行器强制检查：需要时在这棵条件树里加 clientExcluded 函数节点（或函数绑定字段 clientProviderExcluded），
         // 由表达式决定是否过滤；或勾选 C1 配置里的「校验客户排除记录」，由执行器在全局准入条件之后直接检查（见步骤 3）。
         // 条件树里多处用到排除记录（函数节点、函数绑定字段、集合字段）与执行器检查共用请求级缓存，不会重复查询。
@@ -230,8 +249,25 @@ public class C1Service implements RequiredFunctionProvider {
                 } else steps.add(new Trace("5. MTD " + flow, "PASS", "ACCEPT 未设置月度上限"));
             } else throw new IllegalStateException("未知准入动作 " + a.action);
         }
-        steps.add(new Trace("6. C1 汇总", "PASS", "全部流转类别通过；模拟不占用 MTD"));
+        steps.add(new Trace("6. C1 汇总", "PASS", (requestedFlow == null ? "全部流转类别通过" : "流转类别 " + requestedFlow + " 通过") + "；模拟不占用 MTD"));
         return complete(true, "PASS", lastId, lastAction, steps, context);
+    }
+
+    /**
+     * 请求上送的流转类别：去掉首尾空白；没有上送（空白）时为 null，由调用方沿用客户档案里的流转类别。
+     * 上送了但不属于 STANDARD / PSP / WEB3 的直接报错，不猜测、不回落到客户档案。路由与 C8 评分共用同一口径。
+     */
+    public static String requestedFlowCategory(String flowCategory) {
+        String value = flowCategory == null || flowCategory.isBlank() ? null : flowCategory.trim();
+        if (value != null && !FLOW_CATEGORIES.contains(value))
+            throw new IllegalArgumentException("流转类别无效：" + flowCategory + "（须为 STANDARD / PSP / WEB3）");
+        return value;
+    }
+
+    /** 客户档案里的流转类别（逗号分隔、去重）；档案没有维护时按 STANDARD。 */
+    private static List<String> profileFlowCategories(ClientProfile client) {
+        List<String> flows = client.flowCategories == null ? List.of() : Arrays.stream(client.flowCategories.split(",")).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
+        return flows.isEmpty() ? List.of("STANDARD") : flows;
     }
 
     private boolean active(LocalDateTime start, LocalDateTime end, LocalDateTime now) {
