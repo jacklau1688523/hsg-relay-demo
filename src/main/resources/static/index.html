@@ -282,12 +282,6 @@
             gap: 12px
         }
 
-        .layout3 {
-            display: grid;
-            grid-template-columns:repeat(3, minmax(0, 1fr));
-            gap: 12px
-        }
-
         .layout6 {
             display: grid;
             grid-template-columns:repeat(6, minmax(0, 1fr));
@@ -540,7 +534,7 @@
                 grid-template-columns:repeat(2, 1fr)
             }
 
-            .layout6, .layout3 {
+            .layout6 {
                 grid-template-columns:repeat(2, 1fr)
             }
 
@@ -586,7 +580,6 @@
                 </div>
             </div>
             <div class="panel" data-check-switch="C1"></div>
-            <div class="panel"><h2>C1 过滤顺序与配置来源</h2><div class="layout3"><div class="notice">① 客户档案：读取客户分类状态。</div><div class="notice">② 全局准入表达式：读取客户档案、交易字段、函数结果和元数据字段（如合作方有效排除客户集合）；表达式不满足即过滤合作方。开启「校验客户排除记录」时，随后直接检查合作方详情「客户排除管理」里的有效排除记录，命中即过滤（CLIENT_EXCLUDED）。</div><div class="notice">③ 开启合作方准入规则校验时，逐个流转类别匹配。精确币种+国家 ＞ 精确币种+ALL ＞ ALL+精确国家 ＞ ALL+ALL；无匹配默认拒绝。</div><div class="notice">④ 命中 CASE_BY_CASE 时检查有效审批；ACCEPT 有上限时检查 MTD + 本笔金额。关闭合作方准入规则校验后跳过③和④。</div></div></div>
             <div class="grid c1-workspace">
             <section id="conditionView" class="panel">
                 <div class="rowbetween"><div><h2>① 全局准入条件：字段库 + 函数库</h2><div class="muted">每次 C1 判定都读取这棵条件树；表达式满足才继续后续准入校验，不满足即过滤当前合作方。支持嵌套 AND / OR。 每个连接符都可单独选择 AND / OR，系统会自动生成必要的括号组；也可点“（ ）括号分组”将两侧已有条件归组。</div><div class="muted">“币种准入”和“受益行国家准入”已按当前候选合作方查询详情中的准入规则。若只想让某个合作方执行一组额外条件，请在该子组选择“按合作方限定本组”；其他合作方会跳过本组，仍须通过各自的准入规则。</div></div><button type="button" class="btn secondary" onclick="c1LoadConditionRules()">↻ 刷新条件 / 字段库</button><span class="c1-mode"><span id="c1ModeBadge" class="badge pending">预览</span><button id="c1EditButton" type="button" class="btn" onclick="c1StartEditing()">✎ 编辑</button><button id="c1CancelButton" type="button" class="btn secondary" onclick="c1CancelEditing()" hidden>取消</button></span></div>

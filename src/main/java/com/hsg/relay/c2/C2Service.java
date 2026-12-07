@@ -299,7 +299,7 @@ public class C2Service {
     /**
      * 规则编辑器为 C2 设计的条件结构：根条件组 8 项、全部满足（AND），每项是若干「字段命中屏蔽 = false」叶子的规则组，叶子之间也是 AND。
      * 第 1–7 项的键是合作方限制类型，值是组内逐个判断的请求字段（顺序即 PRIORITIES 的序号）；
-     * 第 8 项 REGULATORY 的叶子是监管能力要求，在监管规则求值后得出。页面的「C2 校验顺序与配置来源」和模拟结果的「校验过程」都按这个结构展示。
+     * 第 8 项 REGULATORY 的叶子是监管能力要求，在监管规则求值后得出。模拟结果的「校验过程」不按这份固定结构，而是由 groups(...) 按配置生成。
      */
     private static final List<Map.Entry<String, List<String>>> GROUPS = List.of(
             Map.entry("BENEFICIARY_COUNTRY", List.of("beneficiaryBankCountry", "beneficiaryAddressCountry")),

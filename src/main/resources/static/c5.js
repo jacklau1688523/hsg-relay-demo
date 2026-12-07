@@ -17,14 +17,12 @@ function c5ShowTab(name){
     if(name==='history'&&typeof c5HistoryTabShown==='function')c5HistoryTabShown();
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>c5ShowTab(b.dataset.tab));
-// 评分卡：按当前生效的已发布版本渲染；没有已发布版本时明确提示，不展示写死的分数
+// 评分卡：只显示当前生效的已发布版本概览（各评分组的名称 / 分数 / 优先级在「速度评分规则」页签里查看和编辑）；没有已发布版本时明确提示，不展示写死的分数
 function c5RenderScoreCards(published){
     const box=$('scoreCards');
     if(!published||!published.rule){box.innerHTML='<div class="scorecard draft"><span>速度评分规则</span><b style="font-size:17px">尚未发布</b><span>没有生效的评分版本，C5 不给出分数。请在「速度评分规则」页签发布。</span></div>';return;}
-    // 全部是已发布的数据：一律实线卡片（虚线只用于「尚未发布」的占位），概览信息占满一行放在最上面
-    const groups=(published.rule.groups||[]).filter(g=>g.enabled!==false);
-    box.innerHTML=`<div class="scorecard wide" style="padding:10px 17px"><span>当前生效：已发布 v${published.version} · ${esc(published.rule.matchMode)} · 分数范围 ${published.rule.scoreRange.min}–${published.rule.scoreRange.max} · 首个命中的评分组给出分数，0 分也不剔除候选</span></div>`
-        +groups.map(g=>`<div class="scorecard"><span>${esc(g.name)}</span><b>${g.result.score} 分</b><span>优先级 ${g.priority} · ${esc(g.groupCode)} · ${g.providerScope==='SELECTED'?'合作方 '+esc((g.providerCodes||[]).join('、')):'全部合作方'}</span></div>`).join('');
+    // 已发布的数据一律实线卡片（虚线只用于「尚未发布」的占位），概览信息占满一行
+    box.innerHTML=`<div class="scorecard wide" style="padding:10px 17px"><span>当前生效：已发布 v${published.version} · ${esc(published.rule.matchMode)} · 分数范围 ${published.rule.scoreRange.min}–${published.rule.scoreRange.max} · 首个命中的评分组给出分数，0 分也不剔除候选</span></div>`;
 }
 $('filterProvider').onchange=render;$('filterCurrency').onchange=render;$('query').onclick=render;
 $('refresh').onclick=async()=>{try{apply(await api('/c5/schedules'));$('pageError').textContent='';}catch(error){$('pageError').textContent=error.message;}};

@@ -7,11 +7,7 @@
     <link rel="stylesheet" href="/hsg-style.css">
     <script src="/sim-ui.js"></script>
     <style>
-        .scorecards {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:18px}
-        .scorecard {padding:17px;border:1px solid #dae6f5;border-radius:10px;background:white}
-        .scorecard b {font-size:17px;color:#155fbc;display:block;margin:5px 0}
-        .scorecard span {font-size:12px;color:#708399}
-        .scorecard .mono,.mono {font-family:ui-monospace,Menlo,monospace;font-size:12px}
+        .mono {font-family:ui-monospace,Menlo,monospace;font-size:12px}
         .notice {line-height:1.7}
         .step {display:flex;gap:10px;padding:12px 0;border-bottom:1px solid #edf1f6;font-size:13px}
         .step .num {height:23px;min-width:23px;background:#eaf2ff;color:#1760b7;border-radius:50%;text-align:center;line-height:23px;font-weight:700}
@@ -140,11 +136,6 @@
                 </div>
             </div>
             <div class="panel" data-check-switch="C6"></div>
-            <div class="scorecards">
-                <div class="scorecard"><span>可选条件 · 单笔限额</span><b>本笔金额 USD ≤ 单笔限额</b><span>可配置，命中失败时返回 <span class="mono">LIMIT_PER_PAYMENT</span></span></div>
-                <div class="scorecard"><span>可选条件 · 每日限额</span><b>当日累计 + 本笔 ≤ 每日限额</b><span>可配置，命中失败时返回 <span class="mono">LIMIT_DAILY</span></span></div>
-                <div class="scorecard"><span>无适用规则 / 配置异常</span><b>一律阻断，不默认通过</b><span><span class="mono">LIMIT_CONFIG_MISSING</span> · <span class="mono">LIMIT_CONFIG_CONFLICT</span> · <span class="mono">LIMIT_EVALUATION_ERROR</span></span></div>
-            </div>
             <div class="tabs">
                 <button class="tab sel" data-tab="rules">限额规则配置</button>
                 <button class="tab" data-tab="history" style="display:none">历史版本</button>

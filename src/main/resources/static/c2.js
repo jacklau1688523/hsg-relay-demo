@@ -20,7 +20,7 @@ const c2Api = async (path, opt = {}) => {
 const c2State = {providers: [], fields: []};
 // C2 校验过程按配置生成，页面不再固定写死限制规则组：
 //   「监管路由要求」= 每条生效的监管路由规则一个叶子（/api/c2/regulatory-rules）；「全局附加条件」= 配置了才有（/api/c2/condition）。
-// 说明面板的「校验顺序与配置来源」与模拟结果的「校验过程」共用下面这份组定义，叶子来自配置或接口返回的 groups[].leaves。
+// 模拟结果的「校验过程」按下面这份组定义展示，叶子来自接口返回的 groups[].leaves。
 const c2Logic = {AND: '全部满足 AND', SINGLE: '单项判断'};
 const c2Groups = [
     {code: 'REGULATORY', title: '监管路由要求已满足', logic: 'SINGLE', reason: 'REG_RULE_NOT_MET', leaves: []}
@@ -28,52 +28,22 @@ const c2Groups = [
 // 「全局附加条件」是制裁及监管限制的命中条件：交易命中（或无法判断是否命中）即不通过，叶子「命中全局附加条件」期望为 false
 const c2GlobalGroup = {code:'GLOBAL_CONDITION', title:'未命中全局附加条件', logic:'SINGLE', reason:'C2_CONDITION_NOT_MET', leaves:[['globalCondition','命中全局附加条件']]};
 const c2Group = code => c2Groups.find(g => g.code === code) || (code === 'GLOBAL_CONDITION' ? c2GlobalGroup : {title: code, logic: 'SINGLE', leaves: []});
-// 当前配置：生效中的监管规则（叶子标签用规则编号和名称）与是否配置了全局附加条件
-const c2Config = {rules: [], globalConfigured: false};
+// 当前配置：生效中的监管规则（校验过程里的叶子标签用规则编号和名称）
+const c2Config = {rules: []};
 const c2RuleLabel = id => { const r = c2Config.rules.find(x => x.ruleId === id); return `监管规则 ${id}${r && r.ruleName ? ' · ' + r.ruleName : ''} 能力要求不满足`; };
 
 /**
- * 规则组内的叶子条件。AND 连接同组的两个叶子：说明面板的卡片较窄，AND 放在上一行末尾以免折行（joinAfter）；校验过程放在下一个叶子之前。
- * tail 生成每个叶子「等于 false」之后的内容（说明面板不带）。
+ * 校验过程里规则组内的叶子条件：AND 连接同组的两个叶子（放在下一个叶子之前）。
+ * tail 生成每个叶子「等于 false」之后的内容（本次实际取值与说明）。
  */
-function c2LeafRows(group, tail, joinAfter = false) {
+function c2LeafRows(group, tail) {
     const join = n => n > 0 && n < group.leaves.length ? '<span class="c2-join">AND</span>' : '';
-    return group.leaves.map(([field, label], n) => `<div class="c2-leaf">${joinAfter ? '' : join(n)}<span>${c2Esc(label)}</span><span class="muted">等于</span><code>false</code>${tail ? tail(field) : ''}${joinAfter ? join(n + 1) : ''}</div>`).join('');
+    return group.leaves.map(([field, label], n) => `<div class="c2-leaf">${join(n)}<span>${c2Esc(label)}</span><span class="muted">等于</span><code>false</code>${tail(field)}</div>`).join('');
 }
 
-/** 「C2 校验顺序与配置来源」：按配置列出规则组（每条生效监管规则一个叶子）和全局附加条件，不满足时返回的原因码和配置来源。 */
-// 规则组默认收起（只显示根条件组和最终判定），点「展开规则组」再看各组明细
-function c2ConfiguredGroups() {
-    const groups = [{...c2Groups[0], leaves: c2Config.rules.filter(r => r.enabled).map(r => ['rule:' + r.ruleId, c2RuleLabel(r.ruleId)])}];
-    if (c2Config.globalConfigured) groups.push(c2GlobalGroup);
-    return groups;
-}
-
-function c2RenderStructure() {
-    const groups = c2ConfiguredGroups();
-    c2$('c2Structure').innerHTML = `<div class="c2-root">根条件组（${groups.length} 项）<span class="badge pending">全部满足 AND</span></div>
- <div class="c2-groups collapsed" id="c2StructureGroups">${groups.map((g, i) => `<div class="c2-group">
- <div class="c2-group-head"><span class="c2-order">${i + 1}</span><b>${c2Esc(g.title)}</b></div>
- <div class="c2-logic">${c2Esc(c2Logic[g.logic])}</div>
- ${g.leaves.length ? c2LeafRows(g, null, true) : '<div class="c2-leaf"><span class="muted">尚未配置监管路由规则，本项没有判断条件</span></div>'}
- <div class="c2-group-foot"><span class="muted">不满足 →</span><code>${c2Esc(g.reason)}</code></div>
- <div class="c2-source">${g.code === 'GLOBAL_CONDITION' ? '<a href="#c2ConditionPanel">字段库条件 ↑</a>在本页维护'
-     : '<a href="/c2-regulatory.html">监管路由规则 ↗</a>能力标签在合作方编辑页维护'}</div>
-</div>`).join('')}</div>
- <div class="c2-final"><b>最终判定</b>　全部规则组满足 → C2 PASS；任一规则组不满足 → C2 FAIL，记录全部命中原因。</div>`;
-}
-
-/** 读取配置：生效中的监管路由规则、是否配置了全局附加条件。 */
+/** 读取配置：生效中的监管路由规则，供校验过程显示规则名称。 */
 async function c2LoadConfig() {
-    const [rules, condition] = await Promise.all([c2Api('/regulatory-rules'), c2Api('/condition')]);
-    c2Config.rules = rules;
-    c2Config.globalConfigured = !!(condition && condition.conditionJson);
-    c2RenderStructure();
-}
-
-function c2ToggleStructure() {
-    const collapsed = c2$('c2StructureGroups').classList.toggle('collapsed');
-    c2$('c2StructureToggle').textContent = collapsed ? '展开规则组' : '收起规则组';
+    c2Config.rules = await c2Api('/regulatory-rules');
 }
 
 // 模拟面板有专门输入项的九个交易要素；字段库里其余已启用的 C2 字段由 c2RenderVariableInputs 自动生成取值控件
@@ -244,7 +214,6 @@ async function c2Init() {
     }
 }
 
-c2RenderStructure();
-c2$('c2StructureToggle').onclick = c2ToggleStructure;
 c2Init();
-c2LoadConfig().catch(e => { c2$('c2Structure').innerHTML = '<div class="err">读取 C2 配置失败：' + c2Esc(e.message) + '</div>'; });
+// 规则名称只用于校验过程里的叶子标签；读取失败时标签只显示规则编号，不影响模拟
+c2LoadConfig().catch(e => console.warn('读取 C2 监管规则失败，校验过程里的规则名称将只显示编号：' + e.message));

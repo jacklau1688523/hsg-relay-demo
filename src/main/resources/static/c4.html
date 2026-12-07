@@ -7,32 +7,6 @@
     <link rel="stylesheet" href="/hsg-style.css">
     <script src="/sim-ui.js"></script>
     <style>
-        .scorecards {
-            display: grid;
-            grid-template-columns:repeat(3, minmax(0, 1fr));
-            gap: 14px;
-            margin-bottom: 18px
-        }
-
-        .scorecard {
-            padding: 17px;
-            border: 1px solid #dae6f5;
-            border-radius: 10px;
-            background: white
-        }
-
-        .scorecard b {
-            font-size: 17px;
-            color: #155fbc;
-            display: block;
-            margin: 5px 0
-        }
-
-        .scorecard span {
-            font-size: 12px;
-            color: #708399
-        }
-
         .c4-grid {
             display: grid;
             grid-template-columns:minmax(0, 1fr) 400px;
@@ -251,13 +225,6 @@
                 </div>
             </div>
             <div class="panel" data-check-switch="C4"></div>
-            <div class="scorecards">
-                <div class="scorecard"><span>步骤 1 · 资金校验开关</span><b>合作方开关 OFF → 直接通过</b><span>后补头寸的合作方（如 Wise）设为 OFF，资金由资金部在合作方出款前补足；开关在合作方管理维护</span>
-                </div>
-                <div class="scorecard"><span>步骤 2 · 账户币种判定</span><b>使用实际扣账账户及币种</b><span>跨币种交易须明确上送本笔所需头寸金额</span></div>
-                <div class="scorecard"><span>步骤 3–4 · 可用头寸</span><b>可用头寸 ≥ 本笔等价金额</b><span>可用头寸＝账户余额 − 未记账已路由占用；不通过返回 <span
-                        class="mono">FUNDING_SHORTFALL</span></span></div>
-            </div>
             <div id="pageError" class="err" role="alert"></div>
             <div class="c4-grid">
                 <section>
