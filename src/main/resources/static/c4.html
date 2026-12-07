@@ -262,7 +262,7 @@
             <div class="c4-grid">
                 <section>
                     <div class="panel">
-                        <div class="rulebar"><h2 id="balanceRowCount" style="margin:0">往来账余额与占用查询</h2><span id="balanceRevision" class="muted"></span></div>
+                        <div class="rulebar"><h2 id="balanceRowCount" style="margin:0">Nostro 可用头寸</h2><span id="balanceRevision" class="muted"></span></div>
                         <div class="filterbar">
                             <div class="field"><label for="balanceFilterProvider">合作方</label><select id="balanceFilterProvider"><option value="">全部合作方</option></select></div>
                             <div class="field"><label for="balanceFilterCurrency">币种</label><select id="balanceFilterCurrency"><option value="">全部币种</option></select></div>
@@ -271,8 +271,10 @@
                         </div>
                     </div>
                     <div class="panel">
-                        <div class="tablewrap"><table><thead><tr><th>合作方 / 账户</th><th>币种</th><th>余额 / 口径</th><th>未记账占用</th><th>可用头寸</th><th>银行余额时间</th><th>同步状态 / 来源</th><th>最近同步</th><th>操作</th></tr></thead><tbody id="balanceRows"></tbody></table></div>
-                        <div class="notice">DEMO 来源只用于演示；正式合作方接口接入后，请在详情中配置适配器并关闭演示数据源。</div>
+                        <div class="tablewrap"><table><thead><tr><th>合作方 / 账户</th><th>币种</th><th>可用头寸</th><th>操作</th></tr></thead><tbody id="balanceRows"></tbody></table></div>
+                        <div class="notice">可用头寸＝账户余额 − 未记账占用（AVAILABLE 余额只扣未反映到银行头寸的占用），鼠标悬停在数字上可查看余额口径、占用、银行余额时间与来源。DEMO
+                            来源只用于演示；正式合作方接口接入后，请在详情中配置适配器并关闭演示数据源。
+                        </div>
                     </div>
                 </section>
                 <aside class="rightPanel" data-sim="C4">
