@@ -7,9 +7,14 @@ const el = id => document.getElementById(id), esc = x => String(x ?? '—').repl
     "'": '&#39;'
 }[c]));
 let revision;
+// 「合作方」下拉里表示「全部合作方」的取值：选它时不限定合作方（上送空的 includeProviders，按正式口径只看 LIVE 合作方）
+const ALL_PROVIDERS = 'ALL';
+const params = new URLSearchParams(location.search);
 const fieldDefs = [
-    ['includeProviders', '合作方', new URLSearchParams(location.search).get('includeProvider') || ''],
-    ['paymentId', '交易编号', 'DEMO-001'],
+    // 下拉：ALL + 全部合作方（含未上线的）。默认 ALL；地址栏 ?includeProvider=编码 可预选一个合作方
+    ['includeProviders', '合作方', params.get('includeProvider') || ALL_PROVIDERS, 'provider'],
+    // 交易编号由系统按时间戳生成（见 newPaymentId）：进入页面和每次执行 Check 时都换新的，输入框只读
+    ['paymentId', '交易编号', '', 'payment-id'],
     ['clientId', '客户', 'C10002', 'client'],
     // 国籍是多值（董事、UBO 各自的国籍清单）：多选下拉，选项与 C2 页受益行国家同一份 ISO 清单
     ['directorUboNationalities', '董事/UBO国籍', 'CN', 'country-multi'],
@@ -58,18 +63,69 @@ async function loadConfig() {
 
 async function init() {
     try {
-        const [clients, v, c2Options] = await Promise.all([api('/clients'), loadConfig(), api('/c2/regulatory-rules/options')]);
+        // 合作方清单取不到时表单照常可用：「合作方」下拉暂时只有 ALL，并提示原因
+        const [clients, v, c2Options, providerList] = await Promise.all([api('/clients'), loadConfig(), api('/c2/regulatory-rules/options'),
+            api('/providers').then(list => ({list}), e => ({list: [], error: e.message}))]);
         const currencies = Object.keys(v.config.hkdRates);
         const countries = (c2Options.countries || []).filter(x => x.code !== 'ALL');
         el('fields').innerHTML = fieldDefs.map(([id, label, value, type]) => {
             if (type === 'country-multi') return multiSelectHtml(id, label, countries, value);
+            if (type === 'provider') return providerSelectHtml(id, label, providerList.list, value);
+            if (type === 'payment-id') return paymentIdHtml(id, label);
             let options = Array.isArray(type) ? type : type === 'currency' ? currencies : type === 'client' ? clients.map(c => c.clientId) : null;
             return `<label>${esc(label)}${options ? `<select id="${id}">${options.map(o => `<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input id="${id}" value="${esc(value)}" type="${type || 'text'}" ${type === 'number' ? 'min="0.000001" step="any"' : ''}>`}</label>`;
         }).join('');
         initMultiSelect('directorUboNationalities');
+        if (providerList.error) el('error').textContent = `合作方清单加载失败：${providerList.error}（「合作方」暂时只有 ALL）`;
     } catch (e) {
         el('error').textContent = e.message;
     }
+}
+
+/**
+ * 「合作方」下拉：首项 ALL（全部合作方），其后是全部合作方（含未上线的），显示「编码 · 名称」，按编码排序。
+ * 默认选中 ALL；地址栏预选的编码只有在清单里、且只指定了一个时才生效。
+ */
+function providerSelectHtml(id, label, providers, value) {
+    const wanted = String(value || '').split(',').map(x => x.trim()).filter(Boolean);
+    const selected = wanted.length === 1 && providers.some(p => p.code === wanted[0]) ? wanted[0] : ALL_PROVIDERS;
+    const options = [{code: ALL_PROVIDERS, name: '全部合作方'}, ...providers.slice().sort((a, b) => a.code.localeCompare(b.code))];
+    return `<label>${esc(label)}<select id="${id}">${options.map(o => `<option value="${esc(o.code)}" ${o.code === selected ? 'selected' : ''}>${esc(o.code)} · ${esc(o.name)}</option>`).join('')}</select></label>`;
+}
+
+// 交易编号：香港时间的时间戳（yyyyMMddHHmmss，14 位数字）。进入页面和每次执行 Check 都生成新的；与上一笔落在同一秒时顺延到下一秒，
+// 所以同一浏览器里每次 Check 的编号都不重复。上一笔的时间记在 localStorage、每次生成时重新读取：刷新页面或另开标签页也不会重复
+const PAYMENT_ID_KEY = 'routing.paymentId.at';
+const hongKongTime = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'});
+const stamp = at => {
+    const parts = Object.fromEntries(hongKongTime.formatToParts(new Date(at)).map(p => [p.type, p.value]));
+    return `${parts.year}${parts.month}${parts.day}${parts.hour}${parts.minute}${parts.second}`;
+};
+// 本页面上一次发出的时间；本地存储不可用时只在本次页面内去重
+let lastPaymentIdAt = 0;
+
+function newPaymentId() {
+    const now = Date.now();
+    let last = lastPaymentIdAt;
+    try {
+        last = Math.max(last, Number(localStorage.getItem(PAYMENT_ID_KEY)) || 0);
+    } catch (e) {
+        // 浏览器禁用了本地存储
+    }
+    // 现在还没走出上一笔所在的那一秒：用下一秒的时间戳，保证比上一笔新
+    lastPaymentIdAt = Math.floor(now / 1000) > Math.floor(last / 1000) ? now : (Math.floor(last / 1000) + 1) * 1000;
+    try {
+        localStorage.setItem(PAYMENT_ID_KEY, String(lastPaymentIdAt));
+    } catch (e) {
+        // 同上
+    }
+    return stamp(lastPaymentIdAt);
+}
+
+/** 交易编号输入框：只读，值是生成时刻的时间戳；悬停提示说明来源。 */
+function paymentIdHtml(id, label) {
+    return `<label>${esc(label)}<input id="${id}" value="${newPaymentId()}" type="text" readonly title="系统按时间戳生成（香港时间 yyyyMMddHHmmss），进入页面和每次执行 Check 时自动更新"></label>`;
 }
 
 /** 多选下拉：收起时同普通输入框、显示已选值，展开后是带复选框的选项列表，可按代码或名称筛选；取值见 multiValues。 */
@@ -142,10 +198,13 @@ el('routeForm').addEventListener('submit', async e => {
     el('error').textContent = '';
     el('run').disabled = true;
     try {
+        // 交易编号：每次执行 Check 都换成新的时间戳（同一秒内连续执行时顺延），保证每次 Check 的交易编号唯一
+        el('paymentId').value = newPaymentId();
         let req = {};
         for (const [id] of fieldDefs) req[id] = el(id).value || null;
         req.amount = Number(req.amount);
-        req.includeProviders = (req.includeProviders || '').split(',').map(x => x.trim()).filter(Boolean);
+        // 合作方：ALL 不限定（上送空清单）；选了具体合作方时只校验它，其他合作方忽略
+        req.includeProviders = el('includeProviders').value === ALL_PROVIDERS ? [] : [el('includeProviders').value];
         req.directorUboNationalities = multiValues('directorUboNationalities');
         if (req.at) req.at += '+08:00';
         renderResult(await api('/routing/simulate', {method: 'POST', body: JSON.stringify(req)}));
@@ -245,7 +304,7 @@ el('batchSubmit').onclick = () => {
 };
 el('batchTemplate').onclick = () => {
     const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = [fieldDefs.map(([, label]) => label), fieldDefs.map(([, , value]) => value)];
+    const rows = [fieldDefs.map(([, label]) => label), fieldDefs.map(([id, , value]) => id === 'paymentId' ? newPaymentId() : value)];
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n')], {type: 'text/csv;charset=utf-8'}));
     a.download = 'check-template.csv';
