@@ -68,11 +68,16 @@ async function init() {
             api('/providers').then(list => ({list}), e => ({list: [], error: e.message}))]);
         const currencies = Object.keys(v.config.hkdRates);
         const countries = (c2Options.countries || []).filter(x => x.code !== 'ALL');
+        // 上次在这个浏览器里填过的内容带得回来就直接带出，不用重填（见 formValue）；交易编号不记，每次都是新的
+        const saved = loadSavedForm();
         el('fields').innerHTML = fieldDefs.map(([id, label, value, type]) => {
-            if (type === 'country-multi') return multiSelectHtml(id, label, countries, value);
-            if (type === 'provider') return providerSelectHtml(id, label, providerList.list, value);
+            if (type === 'country-multi') return multiSelectHtml(id, label, countries, formValue(saved, id, value, x => Array.isArray(x) && x.every(c => countries.some(o => o.code === c))));
+            // 地址栏指定的合作方优先于上次记住的；记住的编码已不存在时 providerSelectHtml 回到 ALL
+            if (type === 'provider') return providerSelectHtml(id, label, providerList.list, params.get('includeProvider') || formValue(saved, id, value, x => typeof x === 'string'));
             if (type === 'payment-id') return paymentIdHtml(id, label);
             let options = Array.isArray(type) ? type : type === 'currency' ? currencies : type === 'client' ? clients.map(c => c.clientId) : null;
+            // 下拉：记住的取值不在当前选项里（币种、客户等变了）时回到默认值；文本类输入框按类型校验格式（没有专门校验的类型按文本处理）
+            value = options ? formValue(saved, id, value, x => options.includes(x)) : formValue(saved, id, value, inputValid[type || 'text'] || inputValid.text);
             return `<label>${esc(label)}${options ? `<select id="${id}">${options.map(o => `<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input id="${id}" value="${esc(value)}" type="${type || 'text'}" ${type === 'number' ? 'min="0.000001" step="any"' : ''}>`}</label>`;
         }).join('');
         initMultiSelect('directorUboNationalities');
@@ -130,7 +135,8 @@ function paymentIdHtml(id, label) {
 
 /** 多选下拉：收起时同普通输入框、显示已选值，展开后是带复选框的选项列表，可按代码或名称筛选；取值见 multiValues。 */
 function multiSelectHtml(id, label, items, value) {
-    const selected = String(value || '').split(',').map(x => x.trim()).filter(Boolean);
+    // value：逗号分隔的字符串，或已选代码的数组（带出上次记住的取值时）
+    const selected = Array.isArray(value) ? value.map(String) : String(value || '').split(',').map(x => x.trim()).filter(Boolean);
     return `<div class="multi-field"><span id="${id}-label">${esc(label)}</span><details class="multi" id="${id}"><summary aria-labelledby="${id}-label ${id}-value"><span class="multi-value" id="${id}-value"></span><span class="multi-arrow" aria-hidden="true">⌄</span></summary><div class="multi-menu"><input class="multi-search" type="search" placeholder="输入代码或名称筛选" aria-label="筛选${esc(label)}" autocomplete="off"><div class="multi-options">${items.map(x => `<label${selected.includes(x.code) ? ' class="selected"' : ''}><input type="checkbox" value="${esc(x.code)}" ${selected.includes(x.code) ? 'checked' : ''}><span>${esc(x.name ? `${x.code} · ${x.name}` : x.code)}</span></label>`).join('')}</div><p class="multi-empty" hidden>没有匹配的国家</p><div class="multi-foot"><span class="multi-count"></span><button type="button" class="btn secondary tiny">完成</button></div></div></details></div>`;
 }
 
@@ -193,6 +199,50 @@ document.addEventListener('click', e => document.querySelectorAll('details.multi
 /** 多选下拉的取值：按选项顺序取已勾选的值（一项都没勾为空清单）。 */
 const multiValues = id => Array.from(el(id).querySelectorAll('input[type=checkbox]:checked'), b => b.value);
 
+// ---- 表单记忆：同一浏览器里记住上次在「交易信息」里填的内容，下次进入页面直接带出，不用重填。交易编号不记（每次都是新的） ----
+const FORM_KEY = 'routing.form.v1';
+// 文本类输入框（按 type）记住的取值要过的格式校验，只用来挡住过期 / 损坏的存储内容：输入框自己接受的写法（数字的科学计数法、清空后的空值）都算有效；
+// 下拉、多选的取值须在当前选项里（见 init）
+const inputValid = {
+    text: v => typeof v === 'string',
+    number: v => typeof v === 'string' && (v === '' || (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(v) && Number.isFinite(Number(v)))),
+    date: v => typeof v === 'string' && (v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v)),
+    'datetime-local': v => typeof v === 'string' && (v === '' || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/.test(v))
+};
+
+/** 上次记住的表单数据（字段 → 取值）；没有、或内容不是对象时返回 null。 */
+function loadSavedForm() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(FORM_KEY) || 'null');
+        return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
+    } catch (e) {
+        // 内容不是合法 JSON，或浏览器禁用了本地存储
+        return null;
+    }
+}
+
+/** 字段进入页面时的取值：上次记住的取值通过校验就用它，否则用默认值。 */
+function formValue(saved, id, fallback, valid) {
+    const v = saved ? saved[id] : undefined;
+    return v !== undefined && valid(v) ? v : fallback;
+}
+
+/** 把表单当前的取值记到浏览器里（交易编号除外）。字段一变就记，执行 Check 时再记一次（浏览器自动填充不一定触发 input 事件）。 */
+function saveForm() {
+    const data = {};
+    for (const [id] of fieldDefs) {
+        if (id !== 'paymentId') data[id] = id === 'directorUboNationalities' ? multiValues(id) : el(id).value;
+    }
+    try {
+        localStorage.setItem(FORM_KEY, JSON.stringify(data));
+    } catch (e) {
+        // 浏览器禁用了本地存储：下次进入页面按默认值展示
+    }
+}
+
+el('fields').addEventListener('input', saveForm);
+el('fields').addEventListener('change', saveForm);
+
 el('routeForm').addEventListener('submit', async e => {
     e.preventDefault();
     el('error').textContent = '';
@@ -200,6 +250,8 @@ el('routeForm').addEventListener('submit', async e => {
     try {
         // 交易编号：每次执行 Check 都换成新的时间戳（同一秒内连续执行时顺延），保证每次 Check 的交易编号唯一
         el('paymentId').value = newPaymentId();
+        // 这次用的交易要素记下来，下次进入页面直接带出
+        saveForm();
         let req = {};
         for (const [id] of fieldDefs) req[id] = el(id).value || null;
         req.amount = Number(req.amount);

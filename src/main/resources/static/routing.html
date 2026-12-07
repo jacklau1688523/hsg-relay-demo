@@ -313,7 +313,8 @@
                 <section>
                     <div class="panel">
                         <div class="ptitle">交易信息</div>
-                        <form id="routeForm">
+                        <!-- autocomplete="off"：表单内容记在浏览器里、由 routing.js 在进入页面时带出；不让浏览器自己恢复旧值或自动填充 -->
+                        <form id="routeForm" autocomplete="off">
                             <div class="layout2" id="fields"></div>
                             <button class="btn" id="run" type="submit" style="width:100%;margin-top:14px">▶ 执行 C1–C9
                                 Check
