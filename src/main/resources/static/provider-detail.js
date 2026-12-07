@@ -376,7 +376,8 @@ function scheduleRead(form,index){
     const values=Object.fromEntries(new FormData(form).entries());
     const zone=(values.zone||'').trim(),offset=Number(values.offsetDays);
     if(!zone||!scheduleZoneValid(zone))return {error:'截单时区须为有效的 IANA 时区，例如 Asia/Hong_Kong'};
-    if(!/^([01]\d|2[0-3]):[0-5]\d:([0-5]\d)?$/.test(values.cutoff||''))return {error:'截单时间格式须为 HH:mm:ss'};
+    // 秒可以省略：新增表单的默认值是 17:00，时间输入框没改动过时取值就是 HH:mm（下一行统一补成 HH:mm:ss）
+    if(!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(values.cutoff||''))return {error:'截单时间格式须为 HH:mm:ss'};
     const cutoff=values.cutoff.length===5?values.cutoff+':00':values.cutoff;
     if(values.offsetDays===''||!/^\d+$/.test(String(values.offsetDays).trim())||!Number.isInteger(offset)||offset<0||offset>5)return {error:'起息偏移工作日须为 0–5 的非负整数'};
     const currency=(values.currency||'').trim().toUpperCase(),country=(values.country||'').trim().toUpperCase(),region='ALL';
