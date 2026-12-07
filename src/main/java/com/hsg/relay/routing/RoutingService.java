@@ -329,15 +329,11 @@ public class RoutingService {
         if (r.amount() == null || r.amount().signum() <= 0) e.add("交易金额必须大于0");
         if (!c.hkdRates().containsKey(r.debitCurrency()) || !c.hkdRates().containsKey(r.paymentCurrency()))
             e.add("币种无效或未配置汇率");
-        for (String s : Arrays.asList(r.beneficiaryBankCountry(), r.beneficiaryAddressCountry(), r.orderingCountry(), r.clientCountry()))
-            if (s == null || !s.matches("[A-Z]{2}")) e.add("国家编码需为两位大写字母");
         if (r.beneficiaryBankBic() == null || !r.beneficiaryBankBic().matches("[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?"))
             e.add("受益行 BIC 格式无效");
         if (r.chargeOption() == null || !Set.of("OUR", "SHA", "BEN").contains(r.chargeOption())) e.add("扣费方式无效");
         if (r.paymentType() == null || !TRANSACTION_TYPES.contains(r.paymentType()))
             e.add("交易类型无效");
-        if (r.clientSegment() == null || r.clientSegment().isBlank() || r.directorUboNationalities() == null || r.directorUboNationalities().stream().anyMatch(x -> x == null || !x.matches("[A-Z]{2}")))
-            e.add("客户层级及董事/UBO国籍列表必填");
         if (r.includeProviders() != null && r.includeProviders().stream().anyMatch(x -> x == null || !providers.existsById(x)))
             e.add("指定校验的合作方无效");
         return e;

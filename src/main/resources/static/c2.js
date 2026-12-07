@@ -25,7 +25,8 @@ const c2Logic = {AND: '全部满足 AND', SINGLE: '单项判断'};
 const c2Groups = [
     {code: 'REGULATORY', title: '监管路由要求已满足', logic: 'SINGLE', reason: 'REG_RULE_NOT_MET', leaves: []}
 ];
-const c2GlobalGroup = {code:'GLOBAL_CONDITION', title:'全局附加条件已满足', logic:'SINGLE', reason:'C2_CONDITION_NOT_MET', leaves:[['globalCondition','全局附加条件不满足']]};
+// 「全局附加条件」是制裁及监管限制的命中条件：交易命中（或无法判断是否命中）即不通过，叶子「命中全局附加条件」期望为 false
+const c2GlobalGroup = {code:'GLOBAL_CONDITION', title:'未命中全局附加条件', logic:'SINGLE', reason:'C2_CONDITION_NOT_MET', leaves:[['globalCondition','命中全局附加条件']]};
 const c2Group = code => c2Groups.find(g => g.code === code) || (code === 'GLOBAL_CONDITION' ? c2GlobalGroup : {title: code, logic: 'SINGLE', leaves: []});
 // 当前配置：生效中的监管规则（叶子标签用规则编号和名称）与是否配置了全局附加条件
 const c2Config = {rules: [], globalConfigured: false};
@@ -146,7 +147,7 @@ async function c2Simulate() {
 }
 
 function c2LeafNote(leaf, res) {
-    if (leaf.field === 'globalCondition') return leaf.hit ? '附加条件未满足或配置失效' : '附加条件已满足';
+    if (leaf.field === 'globalCondition') return leaf.hit ? '命中附加条件，或无法判断（字段没有取值 / 条件已失效），按未通过处理' : '未命中附加条件';
     if (leaf.field.startsWith('rule:')) {
         const id = leaf.field.slice(5), check = (res.regulatoryChecks || []).find(c => c.ruleId === id);
         if (leaf.hit) return `触发且缺少能力标签：${c2Esc((leaf.ruleIds || []).join(', '))}（合作方能力标签：${c2Esc(res.providerCapabilities.join(', ') || '无')}）`;
@@ -157,7 +158,7 @@ function c2LeafNote(leaf, res) {
 
 /** 校验过程里一个叶子条件的标签：监管规则叶子按配置取规则编号和名称。 */
 const c2LeafLabel = field => field.startsWith('rule:') ? c2RuleLabel(field.slice(5))
-    : field === 'globalCondition' ? '全局附加条件不满足' : field;
+    : field === 'globalCondition' ? '命中全局附加条件' : field;
 
 /** 「校验过程」：接口按规则组返回判断结果（groups），逐组给出 PASS / FAIL，以及每个叶子本次的实际取值（期望均为 false）。 */
 function c2RenderChecks(res) {

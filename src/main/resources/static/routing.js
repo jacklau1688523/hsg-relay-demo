@@ -8,25 +8,24 @@ const el = id => document.getElementById(id), esc = x => String(x ?? '—').repl
 }[c]));
 let revision;
 const fieldDefs = [
-    ['includeProviders', '只校验这些合作方（逗号分隔，留空校验全部已上线合作方）', new URLSearchParams(location.search).get('includeProvider') || ''],
+    ['includeProviders', '合作方', new URLSearchParams(location.search).get('includeProvider') || ''],
     ['paymentId', '交易编号', 'DEMO-001'],
     ['clientId', '客户', 'C10002', 'client'],
-    ['directorUboNationalities', '董事/UBO国籍（逗号分隔）', ''],
+    ['directorUboNationalities', '董事/UBO国籍', 'CN'],
     ['debitCurrency', '扣账币种', 'USD', 'currency'],
     ['paymentCurrency', '交易币种', 'USD', 'currency'],
     ['amount', '交易金额', '10000', 'number'],
     ['chargeOption', '扣费方式', 'SHA', ['OUR', 'SHA', 'BEN']],
-    ['beneficiaryBankCountry', '受益行国家', 'US'],
+    ['beneficiaryBankCountry', '受益银行国家', 'US'],
     ['beneficiaryAddressCountry', '受益人国家', 'US'],
     ['beneficiaryBankBic', '受益行 BIC', 'CHASUS33'],
     ['beneficiaryRegion', '受益地区', ''],
-    ['orderingCountry', '发起方国家', 'HK'],
     ['clientCountry', '客户国家', 'HK'],
     ['paymentType', '交易类型', 'TRADE', ['TRADE', 'TREASURY', 'INTRAGROUP', 'PAYROLL', 'FEE', 'REFUND', 'OTHER']],
-    ['clientSegment', '客户层级', 'STANDARD'],
+    ['flowCategory', '流转类别', 'STANDARD'],
     ['requestedValueDate', '请求起息日', '', 'date'],
     ['at', '香港模拟时间', '', 'datetime-local'],
-    ['intermediaryCountry', '中间行国家', ''],
+    ['intermediaryCountry', '中间银行国家', ''],
     ['purpose', '交易用途', '']
 ];
 

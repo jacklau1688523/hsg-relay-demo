@@ -244,7 +244,8 @@
                 <div id="c2Structure"></div>
             </div>
             <div class="panel" id="c2ConditionPanel">
-                <div class="rowbetween"><div><h2 style="margin:0">附加条件：按字段库构建</h2><div class="muted">使用元数据中心已启用的 C2 字段，支持嵌套 AND / OR。每个根条件组可配置适用全部合作方或指定合作方；不适用当前候选合作方的根组会跳过。</div></div><button type="button" class="btn secondary" onclick="c2CondLoad()">↻ 刷新条件 / 字段库</button></div>
+                <div class="rowbetween"><div><h2 style="margin:0">附加条件：按字段库构建</h2><div class="muted">使用元数据中心已启用的 C2 字段，支持嵌套 AND / OR。每个根条件组可配置适用全部合作方或指定合作方；不适用当前候选合作方的根组会跳过。多个根条件组之间是「任一命中 OR」：每个根条件组是一条独立的限制，任一命中即不通过（需要同时满足的条件写在同一个根条件组的子条件组里）。C2
+                    是制裁及监管限制，这里配置的是命中条件：交易命中即 C2 不通过（C2_CONDITION_NOT_MET），未命中才通过；条件引用的字段没有取值或条件已失效时无法判断，按未通过处理。</div></div><button type="button" class="btn secondary" onclick="c2CondLoad()">↻ 刷新条件 / 字段库</button></div>
                 <div class="actions" style="justify-content:flex-end;margin:12px 0"><button type="button" class="btn secondary tiny" onclick="c2CondFoldAll(true)">全部收起</button><button type="button" class="btn secondary tiny" onclick="c2CondFoldAll(false)">全部展开</button></div>
                 <div id="c2ConditionTree"></div>
                 <button type="button" class="btn secondary tiny" onclick="c2CondCompileCondition()">校验并生成表达式</button>

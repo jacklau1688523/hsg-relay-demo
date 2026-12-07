@@ -12,12 +12,14 @@ function c2CondDefaultLeaf(){const f=c2CondAvailableFields()[0];return {field:f?
 function c2CondDefaultRoot(){return {type:'GROUP',logic:'AND',providerScope:'ALL',providerCodes:[],children:[c2CondDefaultLeaf()]};}
 const c2CondFolded=new WeakSet();
 const c2CondRoots=()=>c2ConditionTree.children;
-const c2CondStored=()=>{const roots=JSON.parse(JSON.stringify(c2CondRoots()));roots.forEach(root=>{if(root.providerScope!=='SELECTED')root.providerCodes=[];});return roots.length===1?roots[0]:{type:'GROUP',logic:'AND',rootGroups:true,children:roots};};
+// 多个根条件组之间固定按 OR 合并：C2 附加条件是命中条件，每个根条件组是一条独立的限制，任一命中即 C2 不通过
+// （需要同时满足的条件写在同一个根条件组的子条件组里）。服务端求值时也按 OR 合并，不采用这里保存的 logic。
+const c2CondStored=()=>{const roots=JSON.parse(JSON.stringify(c2CondRoots()));roots.forEach(root=>{if(root.providerScope!=='SELECTED')root.providerCodes=[];});return roots.length===1?roots[0]:{type:'GROUP',logic:'OR',rootGroups:true,children:roots};};
 function c2CondInitCondition(json){
  let saved;
  try{saved=json?JSON.parse(json):null;}catch(_){saved=null;}
  const roots=saved?.rootGroups&&Array.isArray(saved.children)?saved.children:[saved||c2CondDefaultRoot()];
- c2ConditionTree={type:'GROUP',logic:'AND',rootGroups:true,children:roots.map(root=>root?.children?root:{type:'GROUP',logic:'AND',children:[root||c2CondDefaultLeaf()]})};
+ c2ConditionTree={type:'GROUP',logic:'OR',rootGroups:true,children:roots.map(root=>root?.children?root:{type:'GROUP',logic:'AND',children:[root||c2CondDefaultLeaf()]})};
  c2CondRoots().forEach(root=>{root.providerScope=root.providerScope==='SELECTED'?'SELECTED':'ALL';root.providerCodes=Array.isArray(root.providerCodes)?[...new Set(root.providerCodes.filter(Boolean))]:[];});
  c2CondRoots().forEach(root=>c2CondFolded.add(root));
  c2CondRenderTree();
@@ -83,7 +85,7 @@ function c2CondRenderGroup(group,path,depth=0){
 function c2CondRenderTree(){
  c2CondNotices=[];
  const roots=c2CondRoots();
- c2$('c2ConditionTree').innerHTML=`<div class="c1-rootbar"><span class="muted">根条件组 ${roots.length} 个，全部满足 AND</span><button type="button" class="btn secondary tiny" onclick="c2CondRootAdd()">＋ 新增根条件组</button></div>`+roots.map((root,index)=>`<div class="c1-root"><div class="c1-root-head"><input class="c1-alias" aria-label="根条件组 ${index+1} 别名" maxlength="30" placeholder="根条件组 ${index+1}（输入别名）" value="${c2Esc(root.alias||'')}" oninput="c2CondChange('${index}','alias',this.value)"><span class="muted c1-root-index">${index+1} / ${roots.length}</span><span class="c1-root-tools"><button type="button" class="btn secondary tiny" onclick="c2CondRootCopy(${index})">⧉ 复制</button><button type="button" class="btn secondary tiny" onclick="c2CondRootDelete(${index})" ${roots.length===1?'disabled':''}>✕ 删除</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},-1)" ${index===0?'disabled':''}>↑ 上移</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},1)" ${index===roots.length-1?'disabled':''}>↓ 下移</button></span></div>${c2CondRenderScope(root,index)}${c2CondRenderGroup(root,String(index))}</div>`).join('');
+ c2$('c2ConditionTree').innerHTML=`<div class="c1-rootbar"><span class="muted">根条件组 ${roots.length} 个，任一命中 OR（任一根条件组命中即 C2 不通过）</span><button type="button" class="btn secondary tiny" onclick="c2CondRootAdd()">＋ 新增根条件组</button></div>`+roots.map((root,index)=>`<div class="c1-root"><div class="c1-root-head"><input class="c1-alias" aria-label="根条件组 ${index+1} 别名" maxlength="30" placeholder="根条件组 ${index+1}（输入别名）" value="${c2Esc(root.alias||'')}" oninput="c2CondChange('${index}','alias',this.value)"><span class="muted c1-root-index">${index+1} / ${roots.length}</span><span class="c1-root-tools"><button type="button" class="btn secondary tiny" onclick="c2CondRootCopy(${index})">⧉ 复制</button><button type="button" class="btn secondary tiny" onclick="c2CondRootDelete(${index})" ${roots.length===1?'disabled':''}>✕ 删除</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},-1)" ${index===0?'disabled':''}>↑ 上移</button><button type="button" class="btn secondary tiny" onclick="c2CondRootMove(${index},1)" ${index===roots.length-1?'disabled':''}>↓ 下移</button></span></div>${c2CondRenderScope(root,index)}${c2CondRenderGroup(root,String(index))}</div>`).join('');
  c2CondShown=[...new Set(c2CondNotices)];c2CondNotices=[];
  c2$('c2Compiled').textContent=(c2CondShown.length?c2CondShown.join('\n')+'\n':'')+'条件已修改，请重新校验';
 }

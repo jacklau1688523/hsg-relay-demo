@@ -29,6 +29,11 @@ class C2ServiceTest {
         return new C2Service.Simulation(provider, currency, currency, bankCountry, bankCountry, null, "HK", "HK", null, null, nationalities);
     }
 
+    /** 交易币种 / 扣账币种固定为 USD 的请求：合作方、受益行国家（同时作为受益人地址国家）、合并的董事 / UBO 国籍。 */
+    private C2Service.Simulation request(String provider, String country, List<String> nationalities) {
+        return request(provider, "USD", country, nationalities);
+    }
+
     @Test
     void regulatoryRuleRequiresOnshoreCapability() {
         C2Service.Result failed = c2.simulate(request("PROV-HO", "CNY", "CN", List.of()));
@@ -136,6 +141,7 @@ class C2ServiceTest {
         assertFalse(compiler.evaluate(tree, Map.of("paymentCurrency", "USD", "beneficiaryBankCountry", "HK", "purpose", "SALARY")));
     }
 
+    /** 附加条件是命中条件：candidateProviderCode 取自模拟请求，命中的合作方不通过，其它合作方不命中、通过。 */
     @Test
     @Transactional
     void globalConditionReceivesCandidateProviderCodeFromSimulationRequest() {
@@ -143,15 +149,20 @@ class C2ServiceTest {
         config.conditionJson = """
                 {"type":"GROUP","logic":"AND","children":[
                   {"field":"candidateProviderCode","operator":"EQ","value":"PROV-T1"},
-                  {"field":"beneficiaryAddressCountry","operator":"NE","value":"RU"}
+                  {"field":"beneficiaryAddressCountry","operator":"EQ","value":"US"}
                 ]}
                 """;
         conditionConfigs.save(config);
 
-        C2Service.Result result = c2.simulate(request("PROV-T1", "USD", "US", List.of()));
+        C2Service.Result hit = c2.simulate(request("PROV-T1", "USD", "US", List.of()));
 
-        assertTrue(result.passed(), result.toString());
-        assertEquals("PASS", result.reasonCode());
+        assertFalse(hit.passed(), hit.toString());
+        assertEquals("C2_CONDITION_NOT_MET", hit.reasonCode());
+
+        C2Service.Result miss = c2.simulate(request("PROV-W", "USD", "US", List.of()));
+
+        assertTrue(miss.passed(), miss.toString());
+        assertEquals("PASS", miss.reasonCode());
     }
 
     @Test
@@ -167,12 +178,122 @@ class C2ServiceTest {
                 """;
         conditionConfigs.save(config);
 
-        C2Service.Result otherProvider = c2.simulate(request("PROV-T1", "USD", "US", List.of()));
-        C2Service.Result selectedProvider = c2.simulate(request("PROV-HO", "USD", "US", List.of()));
+        C2Service.Result otherProvider = c2.simulate(request("PROV-T1", "RU", List.of()));
+        C2Service.Result selectedProvider = c2.simulate(request("PROV-HO", "RU", List.of()));
 
         assertTrue(otherProvider.passed(), "不在适用合作方清单中的候选应跳过该根条件组");
         assertFalse(selectedProvider.passed(), "指定合作方仍须执行根条件组");
         assertEquals("C2_CONDITION_NOT_MET", selectedProvider.reasonCode());
+    }
+
+    /**
+     * 全局附加条件是命中条件，多个根条件组是各自独立的限制，按 OR 合并：任一根条件组命中即不通过。
+     * 落库的外层虚拟组带 logic=AND（语义调整前页面固定写 AND）时执行结果相同，已保存的配置不需要重新保存。
+     */
+    @Test
+    @Transactional
+    void globalRootGroupsAreJoinedByOrSoAnyHitFailsC2() {
+        C2ConditionConfig config = conditionConfigs.findById(1L).orElseGet(C2ConditionConfig::new);
+        config.conditionJson = """
+                {"type":"GROUP","logic":"AND","rootGroups":true,"children":[
+                  {"type":"GROUP","logic":"AND","providerScope":"SELECTED","providerCodes":["PROV-W"],"children":[
+                    {"field":"directorUboNationality","operator":"IN","value":"KG,RU"}
+                  ]},
+                  {"type":"GROUP","logic":"AND","providerScope":"SELECTED","providerCodes":["PROV-W"],"children":[
+                    {"field":"directorUboNationality","operator":"EQ","value":"CN"}
+                  ]}
+                ]}
+                """;
+        conditionConfigs.save(config);
+
+        // 第 1 组未命中、第 2 组命中：任一命中即不通过（按 AND 合并时这两组永远不能同时成立，这一笔会被放过）
+        C2Service.Result china = c2.simulate(request("PROV-W", "US", List.of("CN")));
+
+        assertFalse(china.passed(), china.toString());
+        assertEquals("C2_CONDITION_NOT_MET", china.reasonCode());
+        assertEquals(List.of("C2-GLOBAL-CONDITION"), china.hits().stream().map(C2Service.RuleHit::ruleId).toList());
+        assertEquals("命中 C2 全局附加条件（制裁及监管限制）", china.hits().get(0).detail());
+
+        // 只有第 1 组命中，同样不通过
+        C2Service.Result russia = c2.simulate(request("PROV-W", "US", List.of("RU")));
+
+        assertFalse(russia.passed(), russia.toString());
+        assertEquals("C2_CONDITION_NOT_MET", russia.reasonCode());
+
+        // 两组都未命中才通过
+        C2Service.Result miss = c2.simulate(request("PROV-W", "US", List.of("US")));
+
+        assertTrue(miss.passed(), miss.toString());
+        assertEquals("PASS", miss.reasonCode());
+
+        // 两组都不适用于该合作方：没有可命中的限制
+        C2Service.Result otherProvider = c2.simulate(request("PROV-T1", "US", List.of("CN")));
+
+        assertTrue(otherProvider.passed(), otherProvider.toString());
+    }
+
+    /** C2 是制裁及监管限制：全局附加条件是命中条件，交易命中即不通过，未命中才通过。 */
+    @Test
+    @Transactional
+    void globalConditionIsAHitCondition() {
+        C2ConditionConfig config = conditionConfigs.findById(1L).orElseGet(C2ConditionConfig::new);
+        config.conditionJson = """
+                {"type":"GROUP","logic":"AND","children":[
+                  {"field":"beneficiaryBankCountry","operator":"IN","value":"RU,KG"}
+                ]}
+                """;
+        conditionConfigs.save(config);
+
+        C2Service.Result hit = c2.simulate(request("PROV-T1", "KG", List.of()));
+
+        assertFalse(hit.passed());
+        assertEquals("C2_CONDITION_NOT_MET", hit.reasonCode());
+        assertEquals(List.of("C2-GLOBAL-CONDITION"), hit.hits().stream().map(C2Service.RuleHit::ruleId).toList());
+        assertEquals("命中 C2 全局附加条件（制裁及监管限制）", hit.hits().get(0).detail());
+        C2Service.GroupCheck group = hit.groups().get(hit.groups().size() - 1);
+        assertEquals("GLOBAL_CONDITION", group.code());
+        assertFalse(group.passed());
+        assertTrue(group.leaves().get(0).hit());
+
+        C2Service.Result miss = c2.simulate(request("PROV-T1", "US", List.of()));
+
+        assertTrue(miss.passed(), miss.toString());
+        assertEquals("PASS", miss.reasonCode());
+        assertTrue(miss.hits().isEmpty());
+        assertTrue(miss.groups().stream().allMatch(C2Service.GroupCheck::passed));
+    }
+
+    /** 条件已失效或引用的字段没有取值时无法判断是否命中：不放宽监管要求，按未通过处理并说明原因。 */
+    @Test
+    @Transactional
+    void unevaluableGlobalConditionFailsClosed() {
+        C2ConditionConfig config = conditionConfigs.findById(1L).orElseGet(C2ConditionConfig::new);
+        config.conditionJson = """
+                {"type":"GROUP","logic":"AND","children":[
+                  {"field":"noSuchC2Field","operator":"EQ","value":"X"}
+                ]}
+                """;
+        conditionConfigs.save(config);
+
+        C2Service.Result stale = c2.simulate(request("PROV-T1", "US", List.of()));
+
+        assertFalse(stale.passed());
+        assertEquals("C2_CONDITION_NOT_MET", stale.reasonCode());
+        assertTrue(stale.hits().get(0).detail().contains("已失效"), stale.hits().get(0).detail());
+
+        config.conditionJson = """
+                {"type":"GROUP","logic":"AND","children":[
+                  {"field":"beneficiaryRegion","operator":"EQ","value":"CN-GD"}
+                ]}
+                """;
+        conditionConfigs.save(config);
+
+        // 受益人地区没有填写：字段没有取值
+        C2Service.Result missing = c2.simulate(request("PROV-T1", "US", List.of()));
+
+        assertFalse(missing.passed());
+        assertEquals("C2_CONDITION_NOT_MET", missing.reasonCode());
+        assertTrue(missing.hits().get(0).detail().contains("没有提供取值"), missing.hits().get(0).detail());
     }
 
     @Test

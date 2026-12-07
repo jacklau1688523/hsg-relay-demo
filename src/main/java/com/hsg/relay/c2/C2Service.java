@@ -130,8 +130,8 @@ public class C2Service {
     }
 
     /**
-     * 叶子「字段命中屏蔽 = false」的判断结果：hit 为该字段的取值命中本合作方当前有效的同类限制（第 8 项为监管规则触发且缺少能力标签）；
-     * ruleIds 为命中的限制记录或监管规则。响应不含字段取值，董事 / UBO 国籍尤其如此。
+     * 叶子「字段命中屏蔽 = false」的判断结果：hit 为该字段的取值命中本合作方当前有效的同类限制（第 8 项为监管规则触发且缺少能力标签，
+     * 第 9 项为全局附加条件命中，或因字段没有取值 / 条件失效而无法判断）；ruleIds 为命中的限制记录或监管规则。响应不含字段取值，董事 / UBO 国籍尤其如此。
      */
     public record LeafCheck(String field, boolean hit, List<String> ruleIds) {
     }
@@ -527,9 +527,11 @@ public class C2Service {
             // C2 全局附加条件不属于某条监管规则：上下文里没有「正在判断的监管规则」，引用它的字段会报错（按未通过处理）
             functionContext.set("context.regulatoryRuleId", null);
             var outcome = RegulatoryTrigger.evaluate(tree, variables, expressions, functionContext);
-            globalPassed = outcome.matched() && outcome.note() == null;
+            // C2 是制裁及监管限制：全局附加条件是命中条件，交易命中即不通过，未命中才通过（没有适用当前合作方的条件也算未命中）。
+            // 带 note 的结果（引用的字段没有取值、条件已失效、执行失败）无法判断是否命中，同样按未通过处理，不放宽监管要求。
+            globalPassed = !outcome.matched() && outcome.note() == null;
             if (!globalPassed) hits.add(new RuleHit(9, "C2-GLOBAL-CONDITION", "GLOBAL_CONDITION",
-                    "C2_CONDITION_NOT_MET", "globalCondition", outcome.note() == null ? "C2 全局附加条件未满足" : outcome.note()));
+                    "C2_CONDITION_NOT_MET", "globalCondition", outcome.note() == null ? "命中 C2 全局附加条件（制裁及监管限制）" : outcome.note()));
         }
         hits.sort(Comparator.comparingInt(RuleHit::order).thenComparing(RuleHit::ruleId));
         List<GroupCheck> allGroups = new ArrayList<>(groups(checks));
@@ -538,12 +540,12 @@ public class C2Service {
                     List.of(new LeafCheck("globalCondition", !globalPassed, globalPassed ? List.of() : List.of("C2-GLOBAL-CONDITION")))));
         Result result = new Result(hits.isEmpty(), hits.isEmpty() ? "PASS" : hits.get(0).reasonCode(), List.copyOf(hits),
                 allGroups, checks, capabilities,
-                "仅模拟 C2；不代表通过 C1、C3/C4/C6/C10。未填写的可选字段按未命中处理；全局附加条件引用的字段没有取值时，按未通过处理。");
+                "仅模拟 C2；不代表通过 C1、C3/C4/C6/C10。全局附加条件命中即不通过；未填写的可选字段按未命中处理；全局附加条件引用的字段没有取值时，按未通过处理。");
         if (log.isDebugEnabled()) {
             String globalNote = null;
             if (configured != null && configured.conditionJson != null)
-                globalNote = globalPassed ? "全局附加条件满足" : hits.stream().filter(h -> "GLOBAL_CONDITION".equals(h.restrictionType()))
-                        .map(RuleHit::detail).findFirst().orElse("C2 全局附加条件未满足");
+                globalNote = globalPassed ? "全局附加条件未命中" : hits.stream().filter(h -> "GLOBAL_CONDITION".equals(h.restrictionType()))
+                        .map(RuleHit::detail).findFirst().orElse("命中 C2 全局附加条件");
             log.debug("{}", debugDetail(req, now, result, checks, globalNote));
         }
         return result;
@@ -568,7 +570,7 @@ public class C2Service {
             if (check.expression() != null) detail.append("；表达式 ").append(check.expression());
         }
         if (checks.isEmpty()) detail.append("\n  [SKIP] 没有生效中的监管规则");
-        detail.append("\n  [").append(globalNote == null ? "SKIP" : globalNote.startsWith("全局附加条件满足") ? "PASS" : "FAIL").append("] ")
+        detail.append("\n  [").append(globalNote == null ? "SKIP" : globalNote.startsWith("全局附加条件未命中") ? "PASS" : "FAIL").append("] ")
                 .append(i).append(". 全局附加条件：").append(globalNote == null ? "未配置" : globalNote);
         detail.append("\n  [SKIP] ").append(i + 1).append(". 合作方限制规则：该配置已下线，不参与判定")
                 .append("\n  [PASS] ").append(i + 2).append(". C2 汇总：").append(result.passed() ? "通过" : "未通过")

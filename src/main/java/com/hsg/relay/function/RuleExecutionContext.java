@@ -147,6 +147,7 @@ public final class RuleExecutionContext {
             new Path("transaction.beneficiaryRegion", Group.TRANSACTION, "STRING", "受益人地区"),
             new Path("transaction.amountUsd", Group.TRANSACTION, "DECIMAL", "本笔金额 USD"),
             new Path("transaction.paymentType", Group.TRANSACTION, "STRING", "交易类型"),
+            new Path("transaction.flowCategory", Group.TRANSACTION, "STRING", "流转类别"),
             new Path("transaction.clientSegment", Group.TRANSACTION, "STRING", "客户分层"),
             new Path("context.decisionTime", Group.CONTEXT, "DATE", "决策时间"),
             new Path("context.monthKey", Group.CONTEXT, "STRING", "决策月份 YYYY-MM"),

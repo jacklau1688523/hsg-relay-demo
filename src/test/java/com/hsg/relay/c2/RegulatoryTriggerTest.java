@@ -8,7 +8,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-// 附加触发条件（按字段库构建）的解析与摘要；求值语义在 C2RegulatoryRuleTest 里连同字段库一起验证
+// C2 全局附加条件（按字段库构建）的解析与摘要；求值语义在 C2ServiceTest、C2TransactionFieldTest 里连同字段库一起验证
 class RegulatoryTriggerTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -16,13 +16,14 @@ class RegulatoryTriggerTest {
         return mapper.readValue(json, ExpressionService.Node.class);
     }
 
+    /** 附加条件是命中条件：没有条件就没有可命中的限制，不算命中（未命中才通过）。 */
     @Test
     void noConditionIsNothingToEnforce() {
         assertNull(RegulatoryTrigger.parse(null, mapper));
         assertNull(RegulatoryTrigger.parse("  ", mapper));
         assertNull(RegulatoryTrigger.text(null));
         assertNull(RegulatoryTrigger.problem(null, null));
-        assertTrue(RegulatoryTrigger.evaluate(null, Map.of(), null).matched());
+        assertFalse(RegulatoryTrigger.evaluate(null, Map.of(), null).matched());
     }
 
     @Test
@@ -40,5 +41,36 @@ class RegulatoryTriggerTest {
     @Test
     void malformedJsonIsRejected() {
         assertThrows(IllegalStateException.class, () -> RegulatoryTrigger.parse("{not json", mapper));
+    }
+
+    /**
+     * 多个根条件组是各自独立的限制，固定按 OR 合并：落库的外层虚拟组带 logic=AND（语义调整前页面固定写 AND）也不采用；
+     * 不适用当前合作方的根组被跳过，全部不适用时返回 null（没有可命中的限制）。
+     */
+    @Test
+    void rootGroupsAreJoinedByOrRegardlessOfStoredLogic() throws Exception {
+        var tree = read("""
+                {"type":"GROUP","logic":"AND","rootGroups":true,"children":[
+                  {"type":"GROUP","logic":"AND","children":[{"field":"purpose","operator":"EQ","value":"GOODS"}]},
+                  {"type":"GROUP","logic":"OR","providerScope":"SELECTED","providerCodes":["PROV-HO"],"children":[{"field":"debitCurrency","operator":"EQ","value":"USD"}]}
+                ]}
+                """);
+        var selected = RegulatoryTrigger.forProvider(tree, "PROV-HO");
+        assertTrue(selected.isWrapper());
+        assertEquals("OR", selected.logic());
+        assertEquals(2, selected.children().size());
+
+        var other = RegulatoryTrigger.forProvider(tree, "PROV-W");
+        assertEquals("OR", other.logic());
+        assertEquals(1, other.children().size());
+        assertEquals("purpose", other.children().get(0).children().get(0).field());
+
+        var onlySelected = read("""
+                {"type":"GROUP","logic":"OR","rootGroups":true,"children":[
+                  {"type":"GROUP","logic":"AND","providerScope":"SELECTED","providerCodes":["PROV-HO"],"children":[{"field":"debitCurrency","operator":"EQ","value":"USD"}]}
+                ]}
+                """);
+        assertNull(RegulatoryTrigger.forProvider(onlySelected, "PROV-W"));
+        assertEquals(1, RegulatoryTrigger.forProvider(onlySelected, "PROV-HO").children().size());
     }
 }

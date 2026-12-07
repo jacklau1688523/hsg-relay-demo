@@ -84,8 +84,8 @@ public class ScoreWeightMatcher {
 
     /** 取完整匹配过程（命中或未命中都返回，不抛配置缺失异常）。at 为空 = 业务时钟的当前时间。 */
     public Trace trace(String transactionType, String clientTier, LocalDateTime at) {
-        if (transactionType == null || transactionType.isBlank() || clientTier == null || clientTier.isBlank())
-            throw new IllegalArgumentException("交易类型和客户层级不能为空");
+        if (transactionType == null || transactionType.isBlank())
+            throw new IllegalArgumentException("交易类型不能为空");
         LocalDateTime time = at == null ? LocalDateTime.now(clock) : at;
         List<Step> steps = new ArrayList<>(3);
         Match hit = null;
