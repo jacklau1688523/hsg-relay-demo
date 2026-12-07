@@ -22,11 +22,12 @@ const fieldDefs = [
     ['paymentCurrency', '交易币种', 'USD', 'currency'],
     ['amount', '交易金额', '10000', 'number'],
     ['chargeOption', '扣费方式', 'SHA', ['OUR', 'SHA', 'BEN']],
-    ['beneficiaryBankCountry', '受益银行国家', 'US'],
-    ['beneficiaryAddressCountry', '受益人国家', 'US'],
+    // 国家的单选下拉：选项与「董事/UBO国籍」同一份 ISO 清单；受益银行国家、受益人国家默认 US，客户国家默认 HK
+    ['beneficiaryBankCountry', '受益银行国家', 'US', 'country'],
+    ['beneficiaryAddressCountry', '受益人国家', 'US', 'country'],
     ['beneficiaryBankBic', '受益行 BIC', 'CHASUS33'],
     ['beneficiaryRegion', '受益地区', ''],
-    ['clientCountry', '客户国家', 'HK'],
+    ['clientCountry', '客户国家', 'HK', 'country'],
     ['paymentType', '交易类型', 'TRADE', ['TRADE', 'TREASURY', 'INTRAGROUP', 'PAYROLL', 'FEE', 'REFUND', 'OTHER']],
     ['flowCategory', '流转类别', 'STANDARD', ['STANDARD', 'PSP', 'WEB3']],
     ['requestedValueDate', '请求起息日', '', 'date'],
@@ -72,6 +73,8 @@ async function init() {
         const saved = loadSavedForm();
         el('fields').innerHTML = fieldDefs.map(([id, label, value, type]) => {
             if (type === 'country-multi') return multiSelectHtml(id, label, countries, formValue(saved, id, value, x => Array.isArray(x) && x.every(c => countries.some(o => o.code === c))));
+            // 国家的单选下拉：记住的取值已不在 ISO 清单里（例如以前在文本框里手输的写法）时回到默认值
+            if (type === 'country') return countrySelectHtml(id, label, countries, formValue(saved, id, value, x => countries.some(c => c.code === x)));
             // 地址栏指定的合作方优先于上次记住的；记住的编码已不存在时 providerSelectHtml 回到 ALL
             if (type === 'provider') return providerSelectHtml(id, label, providerList.list, params.get('includeProvider') || formValue(saved, id, value, x => typeof x === 'string'));
             if (type === 'payment-id') return paymentIdHtml(id, label);
@@ -96,6 +99,17 @@ function providerSelectHtml(id, label, providers, value) {
     const selected = wanted.length === 1 && providers.some(p => p.code === wanted[0]) ? wanted[0] : ALL_PROVIDERS;
     const options = [{code: ALL_PROVIDERS, name: '全部合作方'}, ...providers.slice().sort((a, b) => a.code.localeCompare(b.code))];
     return `<label>${esc(label)}<select id="${id}">${options.map(o => `<option value="${esc(o.code)}" ${o.code === selected ? 'selected' : ''}>${esc(o.code)} · ${esc(o.name)}</option>`).join('')}</select></label>`;
+}
+
+/**
+ * 国家下拉：ISO 3166-1 清单（与「董事/UBO 国籍」多选同一份，显示「代码 · 中文名」；没有 ALL——交易要素是一个具体的国家）。
+ * 取值不在清单里时（清单为空，或默认值不在其中）仍把它保留为选项，下拉不会没有可选项。
+ * 表单是两列布局，下拉收起时放不下的长名称会被浏览器截断（例如默认的「HK · 中国香港特别行政区」），所以带上 title：悬停能看到完整的名称，改选后同步更新（见下方 change 监听）。
+ */
+function countrySelectHtml(id, label, countries, value) {
+    const list = countries.some(c => c.code === value) ? countries : [...countries, {code: value, name: ''}];
+    const text = o => o.name ? `${o.code} · ${o.name}` : o.code;
+    return `<label>${esc(label)}<select id="${id}" data-country title="${esc(text(list.find(o => o.code === value)))}">${list.map(o => `<option value="${esc(o.code)}"${o.code === value ? ' selected' : ''}>${esc(text(o))}</option>`).join('')}</select></label>`;
 }
 
 // 交易编号：香港时间的时间戳（yyyyMMddHHmmss，14 位数字）。进入页面和每次执行 Check 都生成新的；与上一笔落在同一秒时顺延到下一秒，
@@ -242,6 +256,11 @@ function saveForm() {
 
 el('fields').addEventListener('input', saveForm);
 el('fields').addEventListener('change', saveForm);
+// 国家下拉收起时长名称会被截断：悬停提示（title）显示完整的「代码 · 中文名」，改选后跟着变
+el('fields').addEventListener('change', e => {
+    const option = e.target.matches?.('select[data-country]') ? e.target.selectedOptions[0] : null;
+    if (option) e.target.title = option.textContent;
+});
 
 el('routeForm').addEventListener('submit', async e => {
     e.preventDefault();
