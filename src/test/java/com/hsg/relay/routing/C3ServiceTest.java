@@ -175,6 +175,36 @@ class C3ServiceTest {
         assertThatThrownBy(() -> c3.save(new C3Service.Save(one.revision(), null, "LIST", row("PROV-T1", "US", "ALL", List.of("CITIUS33", "CHASUS33"))))).hasMessageContaining("重复");
     }
 
+    // 币种 ALL 的覆盖行：保存不要求汇率（ALL 没有汇率）；任何交易币种都能命中，指定币种的行优先；可选币种清单仍只有具体币种
+    @Test
+    void allCurrencyCoverageSavesWithoutRateAndMatchesEveryCurrency() {
+        var before = c3.list();
+        assertThat(before.currencies()).doesNotContain("ALL");
+        Reach all = new Reach("PROV-T1", "ALL", "US", "ALL", List.of(), List.of("SHA"), "Asia/Hong_Kong", LocalTime.of(16, 0), 2,
+                BigDecimal.valueOf(5000), BigDecimal.valueOf(50000), List.of(), true);
+        var saved = c3.save(new C3Service.Save(before.revision(), null, "ALL", all));
+        int index = saved.rows().size() - 1;
+        assertThat(saved.rows().get(index).reach()).isEqualTo(all);
+        assertThat(saved.currencies()).isEqualTo(before.currencies());
+        for (String currency : List.of("EUR", "HKD", "KGS")) {
+            var sim = c3.simulate(new C3Matcher.Input("PROV-T1", currency, "US", null, "CHASUS33XXX", "SHA"));
+            assertThat(sim.passed()).as(currency).isTrue();
+            assertThat(sim.selectedIndex()).as(currency).isEqualTo(index);
+            assertThat(sim.selectedReach().currency()).as(currency).isEqualTo("ALL");
+        }
+        // 同一范围另有 USD 行时：USD 交易选中 USD 行，其它币种仍选中 ALL 行
+        var specific = c3.save(new C3Service.Save(saved.revision(), null, "ALL", row("PROV-T1", "US", "ALL", List.of())));
+        int usdIndex = specific.rows().size() - 1;
+        assertThat(c3.simulate(new C3Matcher.Input("PROV-T1", "USD", "US", null, "CHASUS33XXX", "SHA")).selectedIndex()).isEqualTo(usdIndex);
+        assertThat(c3.simulate(new C3Matcher.Input("PROV-T1", "EUR", "US", null, "CHASUS33XXX", "SHA")).selectedIndex()).isEqualTo(index);
+        // 没有汇率的编码仍被拒绝，配置不变
+        assertThatThrownBy(() -> c3.save(new C3Service.Save(specific.revision(), null, "ALL", new Reach("PROV-T1", "XXX", "US", "ALL", List.of(), List.of("SHA"),
+                "Asia/Hong_Kong", LocalTime.of(16, 0), 2, BigDecimal.valueOf(5000), BigDecimal.valueOf(50000), List.of(), true)))).hasMessageContaining("缺少汇率");
+        assertThat(c3.list().rows()).hasSize(specific.rows().size());
+        // 交易币种不能是 ALL
+        assertThatThrownBy(() -> c3.simulate(new C3Matcher.Input("PROV-T1", "ALL", "US", null, "CHASUS33XXX", "SHA"))).hasMessageContaining("不能为 ALL");
+    }
+
     @Test
     void simulationAndRoutingUseSameSpecificRowForC5C6() throws Exception {
         var r = row("PROV-T1", "CN", "CN-GD", List.of("ICBKCNBJ"));

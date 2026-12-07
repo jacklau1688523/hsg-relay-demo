@@ -196,7 +196,8 @@ public class RoutingService {
             keys.clear();
             for (Reach r : c.reaches()) {
                 provider(r.provider());
-                rate(c, r.currency());
+                // 币种 ALL 表示不限交易币种，没有汇率也不需要汇率
+                if (!"ALL".equals(r.currency())) rate(c, r.currency());
                 C3Matcher.validate(r);
                 ZoneId.of(r.zone());
                 Objects.requireNonNull(r.cutoff());

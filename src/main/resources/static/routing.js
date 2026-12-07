@@ -11,7 +11,8 @@ const fieldDefs = [
     ['includeProviders', '合作方', new URLSearchParams(location.search).get('includeProvider') || ''],
     ['paymentId', '交易编号', 'DEMO-001'],
     ['clientId', '客户', 'C10002', 'client'],
-    ['directorUboNationalities', '董事/UBO国籍', 'CN'],
+    // 国籍是多值（董事、UBO 各自的国籍清单）：多选下拉，选项与 C2 页受益行国家同一份 ISO 清单
+    ['directorUboNationalities', '董事/UBO国籍', 'CN', 'country-multi'],
     ['debitCurrency', '扣账币种', 'USD', 'currency'],
     ['paymentCurrency', '交易币种', 'USD', 'currency'],
     ['amount', '交易金额', '10000', 'number'],
@@ -57,16 +58,84 @@ async function loadConfig() {
 
 async function init() {
     try {
-        const [clients, v] = await Promise.all([api('/clients'), loadConfig()]);
+        const [clients, v, c2Options] = await Promise.all([api('/clients'), loadConfig(), api('/c2/regulatory-rules/options')]);
         const currencies = Object.keys(v.config.hkdRates);
+        const countries = (c2Options.countries || []).filter(x => x.code !== 'ALL');
         el('fields').innerHTML = fieldDefs.map(([id, label, value, type]) => {
+            if (type === 'country-multi') return multiSelectHtml(id, label, countries, value);
             let options = Array.isArray(type) ? type : type === 'currency' ? currencies : type === 'client' ? clients.map(c => c.clientId) : null;
             return `<label>${esc(label)}${options ? `<select id="${id}">${options.map(o => `<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input id="${id}" value="${esc(value)}" type="${type || 'text'}" ${type === 'number' ? 'min="0.000001" step="any"' : ''}>`}</label>`;
         }).join('');
+        initMultiSelect('directorUboNationalities');
     } catch (e) {
         el('error').textContent = e.message;
     }
 }
+
+/** 多选下拉：收起时同普通输入框、显示已选值，展开后是带复选框的选项列表，可按代码或名称筛选；取值见 multiValues。 */
+function multiSelectHtml(id, label, items, value) {
+    const selected = String(value || '').split(',').map(x => x.trim()).filter(Boolean);
+    return `<div class="multi-field"><span id="${id}-label">${esc(label)}</span><details class="multi" id="${id}"><summary aria-labelledby="${id}-label ${id}-value"><span class="multi-value" id="${id}-value"></span><span class="multi-arrow" aria-hidden="true">⌄</span></summary><div class="multi-menu"><input class="multi-search" type="search" placeholder="输入代码或名称筛选" aria-label="筛选${esc(label)}" autocomplete="off"><div class="multi-options">${items.map(x => `<label${selected.includes(x.code) ? ' class="selected"' : ''}><input type="checkbox" value="${esc(x.code)}" ${selected.includes(x.code) ? 'checked' : ''}><span>${esc(x.name ? `${x.code} · ${x.name}` : x.code)}</span></label>`).join('')}</div><p class="multi-empty" hidden>没有匹配的国家</p><div class="multi-foot"><span class="multi-count"></span><button type="button" class="btn secondary tiny">完成</button></div></div></details></div>`;
+}
+
+function initMultiSelect(id) {
+    const details = el(id), summary = details.querySelector('summary'), search = details.querySelector('.multi-search');
+    const labels = Array.from(details.querySelectorAll('.multi-options label'));
+    const boxes = Array.from(details.querySelectorAll('input[type=checkbox]'));
+    // 收起时的显示与「已选 N 项」：按选项顺序列出已勾选的值
+    const sync = () => {
+        const checked = boxes.filter(b => b.checked).map(b => b.value);
+        el(`${id}-value`).textContent = checked.join(', ') || '未选择';
+        details.querySelector('.multi-count').textContent = `已选 ${checked.length} 项`;
+    };
+    const filter = () => {
+        const q = search.value.trim().toUpperCase();
+        let shown = 0;
+        for (const l of labels) {
+            l.hidden = !l.textContent.toUpperCase().includes(q);
+            if (!l.hidden) shown++;
+        }
+        details.querySelector('.multi-empty').hidden = shown > 0;
+    };
+    details.addEventListener('change', e => {
+        if (e.target.type !== 'checkbox') return;
+        e.target.closest('label').classList.toggle('selected', e.target.checked);
+        sync();
+    });
+    details.addEventListener('toggle', () => {
+        // 每次展开都从完整清单开始，焦点直接落在筛选框上，并滚到第一个已选项
+        if (!details.open) return;
+        search.value = '';
+        filter();
+        search.focus();
+        const list = details.querySelector('.multi-options'), first = boxes.find(b => b.checked && !b.parentNode.hidden);
+        if (first) list.scrollTop += first.parentNode.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    });
+    details.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && details.open) {
+            details.removeAttribute('open');
+            summary.focus();
+        }
+    });
+    // 筛选框里回车只筛选，不触发表单提交（执行 Check）
+    search.addEventListener('input', filter);
+    search.addEventListener('keydown', e => {
+        if (e.key === 'Enter') e.preventDefault();
+    });
+    details.querySelector('.multi-foot button').onclick = () => {
+        details.removeAttribute('open');
+        summary.focus();
+    };
+    sync();
+}
+
+// 点击下拉以外的位置收起
+document.addEventListener('click', e => document.querySelectorAll('details.multi[open]').forEach(d => {
+    if (!d.contains(e.target)) d.removeAttribute('open');
+}));
+
+/** 多选下拉的取值：按选项顺序取已勾选的值（一项都没勾为空清单）。 */
+const multiValues = id => Array.from(el(id).querySelectorAll('input[type=checkbox]:checked'), b => b.value);
 
 el('routeForm').addEventListener('submit', async e => {
     e.preventDefault();
@@ -77,7 +146,7 @@ el('routeForm').addEventListener('submit', async e => {
         for (const [id] of fieldDefs) req[id] = el(id).value || null;
         req.amount = Number(req.amount);
         req.includeProviders = (req.includeProviders || '').split(',').map(x => x.trim()).filter(Boolean);
-        req.directorUboNationalities = (req.directorUboNationalities || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+        req.directorUboNationalities = multiValues('directorUboNationalities');
         if (req.at) req.at += '+08:00';
         renderResult(await api('/routing/simulate', {method: 'POST', body: JSON.stringify(req)}));
     } catch (e) {

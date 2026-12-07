@@ -32,13 +32,15 @@ public final class C3Matcher {
         for (int i = 0; i < reaches.size(); i++) {
             Reach r = reaches.get(i);
             if (!r.provider().equals(in.providerCode())) continue;
+            // 币种与国家、地区同一口径：配置为 ALL 时不限交易币种
             List<Criterion> criteria = List.of(
-                    new Criterion("currency", r.currency().equals(in.paymentCurrency()), r.currency(), in.paymentCurrency()),
+                    new Criterion("currency", scope(r.currency(), in.paymentCurrency()), r.currency(), in.paymentCurrency()),
                     new Criterion("country", scope(r.country(), in.beneficiaryBankCountry()), r.country(), in.beneficiaryBankCountry()),
                     new Criterion("region", scope(r.region(), in.beneficiaryRegion()), r.region(), in.beneficiaryRegion()),
                     new Criterion("bankScope", r.bics().isEmpty() || r.bics().contains(bic8), r.bics().isEmpty() ? "ALL" : String.join(",", r.bics()), bic8),
                     new Criterion("chargeOption", r.charges().contains(in.chargeOption()), String.join(",", r.charges()), in.chargeOption()));
-            int specificity = (!"ALL".equals(r.region()) ? 4 : 0) + (!"ALL".equals(r.country()) ? 2 : 0) + (!r.bics().isEmpty() ? 1 : 0);
+            // 匹配精度（与 C6 规则同一口径）：指定地区 8 ＞ 指定国家 4 ＞ 银行 LIST 2 ＞ 指定币种 1，ALL 不计分
+            int specificity = (!"ALL".equals(r.region()) ? 8 : 0) + (!"ALL".equals(r.country()) ? 4 : 0) + (!r.bics().isEmpty() ? 2 : 0) + (!"ALL".equals(r.currency()) ? 1 : 0);
             result.add(new Row(i, r, r.active() && criteria.stream().allMatch(Criterion::passed), specificity, criteria));
         }
         return result;
@@ -49,8 +51,9 @@ public final class C3Matcher {
     }
 
     public static void validate(Reach r) {
-        if (r.currency() == null || !r.currency().matches("[A-Z]{3}"))
-            throw new IllegalArgumentException("币种须为三位大写编码");
+        // ALL 表示不限交易币种（不需要汇率）
+        if (r.currency() == null || !r.currency().matches("ALL|[A-Z]{3}"))
+            throw new IllegalArgumentException("币种须为 ALL 或三位大写编码");
         if (r.country() == null || !r.country().matches("ALL|[A-Z]{2}"))
             throw new IllegalArgumentException("国家须为 ALL 或两位大写编码");
         if (r.region() == null || !r.region().matches("ALL|[A-Z]{2}-[A-Z0-9]{1,3}"))
@@ -66,6 +69,9 @@ public final class C3Matcher {
     public static void validateInput(Input in) {
         if (in == null || in.providerCode() == null || in.providerCode().isBlank())
             throw new IllegalArgumentException("合作方必填");
+        // ALL 只是覆盖行的通配配置；交易币种是实际发生的币种
+        if (in.paymentCurrency() != null && "ALL".equals(in.paymentCurrency()))
+            throw new IllegalArgumentException("交易币种须为具体币种，不能为 ALL");
         if (in.paymentCurrency() == null || !in.paymentCurrency().matches("[A-Z]{3}") || in.beneficiaryBankCountry() == null || !in.beneficiaryBankCountry().matches("[A-Z]{2}"))
             throw new IllegalArgumentException("交易币种及受益行国家格式无效");
         if (in.beneficiaryRegion() != null && !in.beneficiaryRegion().isBlank() && !in.beneficiaryRegion().matches("[A-Z]{2}-[A-Z0-9]{1,3}"))
