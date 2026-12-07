@@ -340,15 +340,15 @@ function renderSchedules(data) {
     prepareTabEditor('schedulesView', 'scheduleFormPanel', '截单时间');
 }
 function renderScheduleForm(entry = null) {
-    const r=entry?.reach || {currency:'USD',country:'ALL',region:'ALL',bics:[],charges:['OUR','SHA','BEN'],zone:'Asia/Hong_Kong',cutoff:'17:00',offsetDays:0,perPaymentUsd:2000000,dailyUsd:10000000,holidays:[],annualHolidays:[],enabled:true};
-    const currencies=[...new Set([...(scheduleListing?.currencies||[]),r.currency])].filter(Boolean).sort();
-    // 新增和编辑用同一组字段：新增用业务默认值，编辑回显已有数据。只有版本号、创建信息等管理字段不在表单里。
+    const r=entry?.reach || {currency:'ALL',country:'ALL',region:'ALL',bics:[],charges:['OUR','SHA','BEN'],zone:'Asia/Hong_Kong',cutoff:'17:00',offsetDays:0,perPaymentUsd:2000000,dailyUsd:10000000,holidays:[],annualHolidays:[],enabled:true};
+    // 新增和编辑用同一组字段：新增用业务默认值（币种 / 国家都是 ALL，即不限），编辑回显已有数据。只有版本号、创建信息等管理字段不在表单里。
+    // 币种、国家、截单时区都是下拉：币种 / 国家与 C3 业务覆盖页同一口径（ALL 在首位，其后分别是有汇率的具体币种、ISO 3166-1 国家），时区按地区分组
     const isNew=!entry;
-    const createFields=`<div class="notice">${isNew?'新增截单时间会同时创建一条 C3 业务覆盖行（银行范围 ALL、扣费方式 OUR / SHA / BEN）。请填写该行的匹配范围；交易限额不在这里配置，请在 C6 交易限额页面按规则维护。':'覆盖行的匹配范围和截单时间可以在这里修改；节假日请到数据中心的“日历”页面维护。'}</div><div class="layout3"><div class="field"><label>交易币种 *</label><input name="currency" list="scheduleCurrencyOptions" value="${esc(r.currency)}" maxlength="3" required autocomplete="off"><datalist id="scheduleCurrencyOptions">${currencies.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="field"><label>受益行国家 *（可输入搜索）</label><input name="country" list="scheduleCountryOptions" value="${esc(r.country)}" maxlength="2" required autocomplete="off"><datalist id="scheduleCountryOptions"><option value="ALL">全部国家</option>${scheduleCountries.map(c=>`<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('')}</datalist></div></div>`;
-    if(!scheduleCountries.length&&!$('scheduleCountryOptions'))scheduleLoadCountries();
+    const createFields=`<div class="notice">${isNew?'新增截单时间会同时创建一条 C3 业务覆盖行（银行范围 ALL、扣费方式 OUR / SHA / BEN）。请填写该行的匹配范围；交易限额不在这里配置，请在 C6 交易限额页面按规则维护。':'覆盖行的匹配范围和截单时间可以在这里修改；节假日请到数据中心的“日历”页面维护。'}</div><div class="layout3"><div class="field"><label>交易币种 *</label><select name="currency" required>${scheduleCurrencyOptions(r.currency)}</select></div><div class="field"><label>受益行国家 *</label><select name="country" required>${scheduleCountryOptions(r.country)}</select></div></div><div class="muted" id="scheduleCountryHint" style="margin-top:6px" hidden></div>`;
+    if(!scheduleCountries.length&&!scheduleCountriesLoading)scheduleLoadCountries();
     scheduleDraft={dates:new Set(r.holidays||[]),annual:new Set(r.annualHolidays||[]),month:hkDateTime().slice(0,7),mode:'once',reach:r};
     $('scheduleFormPanel').dataset.index=entry?.index??'';
-    $('scheduleFormPanel').innerHTML=`<form id="providerScheduleForm" class="panel" style="background:#f8fbff" novalidate><h2>${isNew?`新增截单时间 · ${esc(code)}`:`编辑截单时间 · 覆盖行 #${entry.index+1} · ${esc(code)}`}</h2>${createFields}<div class="layout3"><div class="field"><label>截单时区 *（IANA）</label><input name="zone" value="${esc(r.zone)}" required autocomplete="off" placeholder="Asia/Hong_Kong"></div><div class="field"><label>截单时间 *</label><input name="cutoff" type="time" step="1" value="${esc(r.cutoff)}" required placeholder="HH:mm:ss"></div><div class="field"><label>起息偏移工作日 *</label><input name="offsetDays" type="number" min="0" max="5" step="1" value="${esc(r.offsetDays)}" required></div></div><div class="notice" style="margin-top:15px">节假日是全系统共享配置，不属于合作方；请到数据中心的 <a href="/calendar.html">日历</a> 页面维护。</div><div id="scheduleFormGood" class="good" role="status"></div><div id="scheduleFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存截单时间</button><button type="button" class="btn secondary" data-schedule-cancel>取消</button></div></form>`;
+    $('scheduleFormPanel').innerHTML=`<form id="providerScheduleForm" class="panel" style="background:#f8fbff" novalidate><h2>${isNew?`新增截单时间 · ${esc(code)}`:`编辑截单时间 · 覆盖行 #${entry.index+1} · ${esc(code)}`}</h2>${createFields}<div class="layout3"><div class="field"><label>截单时区 *（IANA）</label><select name="zone" required>${scheduleZoneOptions(r.zone)}</select></div><div class="field"><label>截单时间 *</label><input name="cutoff" type="time" step="1" value="${esc(r.cutoff)}" required placeholder="HH:mm:ss"></div><div class="field"><label>起息偏移工作日 *</label><input name="offsetDays" type="number" min="0" max="5" step="1" value="${esc(r.offsetDays)}" required></div></div><div class="notice" style="margin-top:15px">节假日是全系统共享配置，不属于合作方；请到数据中心的 <a href="/calendar.html">日历</a> 页面维护。</div><div id="scheduleFormGood" class="good" role="status"></div><div id="scheduleFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存截单时间</button><button type="button" class="btn secondary" data-schedule-cancel>取消</button></div></form>`;
     openTabEditor('scheduleFormPanel');
 }
 // 保存后后台静默刷新 C3 覆盖列表和变更记录，页面显示与后端保持一致（不切换当前页签）
@@ -357,20 +357,57 @@ async function scheduleRefreshOthers(){
         try{RENDER[tab](await LOAD[tab]());}catch(failure){/* 刷新失败不影响已完成的保存，切换页签时会重新加载 */}
     }
 }
-// 国家字典（ALL + ISO 3166-1）来自 C2 监管规则的下拉项，只在第一次打开表单时加载。地区不再在页面维护，保存时固定为 ALL（后端 Reach.region 与 C3 匹配逻辑不变）。
-let scheduleCountries=[];
+// 币种下拉：ALL（不限交易币种）在首位，其后是有汇率的具体币种（清单与 C3 业务覆盖页相同）；编辑时当前行的币种即使在清单之外也保留为可选项
+function scheduleCurrencyOptions(selected){
+    const list=['ALL',...[...new Set([...(scheduleListing?.currencies||[]),selected])].filter(c=>c&&c!=='ALL').sort()];
+    return list.map(c=>`<option value="${esc(c)}"${c===selected?' selected':''}>${esc(c==='ALL'?'ALL · 不限币种':c)}</option>`).join('');
+}
+// 国家下拉：ALL + ISO 3166-1（字典来自 C2 监管规则的下拉项，与 C2、Check 页同一份清单，只在第一次打开表单时加载）；字典未取到或当前值不在清单里时，仍保留 ALL 和当前值。
+// 地区不再在页面维护，保存时固定为 ALL（后端 Reach.region 与 C3 匹配逻辑不变）。
+let scheduleCountries=[],scheduleCountriesLoading=false;
+function scheduleCountryOptions(selected){
+    const list=[{code:'ALL',name:'全部国家'},...scheduleCountries];
+    if(selected&&!list.some(c=>c.code===selected))list.push({code:selected,name:''});
+    return list.map(c=>`<option value="${esc(c.code)}"${c.code===selected?' selected':''}>${c.name?`${esc(c.code)} · ${esc(c.name)}`:esc(c.code)}</option>`).join('');
+}
 async function scheduleLoadCountries(){
+    scheduleCountriesLoading=true;
+    let failed=false;
     try{
         const out=await api('/c2/regulatory-rules/options');
         scheduleCountries=(out?.countries||[]).filter(c=>c&&c.code!=='ALL');
-        const list=$('scheduleCountryOptions');
-        if(list)list.innerHTML=`<option value="ALL">全部国家</option>${scheduleCountries.map(c=>`<option value="${esc(c.code)}">${esc(c.name)}</option>`).join('')}`;
-    }catch(failure){/* 字典加载失败时国家仍可手工输入，由格式校验兜底 */}
+    }catch(failure){failed=true;/* 字典加载失败时下拉里保留 ALL 和当前值，下次打开表单时重新加载 */}
+    scheduleCountriesLoading=false;
+    // 字典到达（或确认取不到）后，刷新此刻正在显示的表单里的国家下拉，保持已经选中的值
+    const form=$('providerScheduleForm'),select=form?.elements?.country,hint=$('scheduleCountryHint');
+    if(!select||!hint)return;
+    select.innerHTML=scheduleCountryOptions(select.value);
+    hint.textContent=failed?'国家清单没有加载出来，暂时只能选 ALL 或当前值；关闭后重新打开可再试。':'';
+    hint.hidden=!failed;
 }
 const scheduleForm=()=>$('providerScheduleForm');
 // 银行范围和扣费方式不在表单维护：编辑时沿用覆盖行原有值，新增时为 ALL 与 OUR / SHA / BEN
 const scheduleMoney=value=>String(value??'').trim();
 const scheduleZoneValid=zone=>{try{Intl.DateTimeFormat('en',{timeZone:zone}).format();return zone.includes('/')||zone==='UTC'||zone==='Asia/Hong_Kong';}catch(failure){return false;}};
+// 截单时区下拉的清单：浏览器支持的 IANA 时区（Intl.supportedValuesOf，与上面的校验同一来源）。浏览器清单里没有 UTC（上面的校验接受它），固定放在首位；
+// 浏览器不支持该接口时（旧版浏览器）退回到下面这组常用时区
+const SCHEDULE_FALLBACK_ZONES=['UTC','America/New_York','Asia/Hong_Kong','Asia/Macau','Asia/Shanghai','Asia/Singapore','Asia/Taipei','Asia/Tokyo','Europe/London'];
+const scheduleZones=(()=>{try{const list=Intl.supportedValuesOf('timeZone');return Array.isArray(list)&&list.length?[...new Set(['UTC',...list])]:SCHEDULE_FALLBACK_ZONES;}catch(failure){return SCHEDULE_FALLBACK_ZONES;}})();
+// 时区下拉：UTC 在首位，其后按地区（IANA 名称的第一段）分组，地区和组内都按字母顺序；编辑时当前值即使在清单之外（例如旧数据里的别名、别的浏览器保存的时区）也保留为可选项。
+// 当前值为空时放一个选中的空占位项，不会悄悄变成清单里的第一项（保存时仍按原文案拦截）。
+function scheduleZoneOptions(selected){
+    const zones=scheduleZones.slice();
+    if(selected&&!zones.includes(selected))zones.push(selected);
+    const groups=new Map();
+    for(const zone of zones.sort()){
+        const region=zone.includes('/')?zone.split('/')[0]:zone;
+        if(!groups.has(region))groups.set(region,[]);
+        groups.get(region).push(zone);
+    }
+    const option=zone=>`<option value="${esc(zone)}"${zone===selected?' selected':''}>${esc(zone)}</option>`;
+    const group=([region,list])=>`<optgroup label="${esc(region)}">${list.map(option).join('')}</optgroup>`;
+    return (selected?'':'<option value="" selected>请选择时区</option>')+(zones.includes('UTC')?option('UTC'):'')+[...groups].filter(([region])=>region!=='UTC').map(group).join('');
+}
 // 从表单读取并校验，新增和编辑走同一条路径；通过后返回提交给 POST /c3/reaches 的内容
 function scheduleRead(form,index){
     const values=Object.fromEntries(new FormData(form).entries());
