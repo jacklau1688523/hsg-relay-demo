@@ -74,7 +74,7 @@
             <div class="toplinks"><a href="/providers.html">← 合作方管理</a></div>
             <div class="heading page-intro">
                 <div><h1 id="formTitle">新增合作方</h1>
-                    <div class="muted" id="version">编码保存后不可修改</div>
+                    <div class="muted" id="version">编码保存后可在本页修改，关联配置随之同步</div>
                 </div>
                 <div class="actions">
                     <a class="btn secondary" href="/providers.html">← 返回合作方管理</a>
@@ -124,6 +124,7 @@
                                         <div class="field"><label for="appetiteReviewDate">准入复核提醒日期</label><input
                                                 id="appetiteReviewDate" type="date"></div>
                                     </div>
+                                    <div class="notice" id="renameHint" style="display:none">修改编码并保存即为改编码：引用这家合作方的配置（业务覆盖、余额、手续费、外汇窗口、偏好规则、履约协议、能力标签、准入、合作方限制、客户排除、个案审批、往来账头寸，以及评分规则 / C6 限额规则 / 全局条件里的编码和名称）在同一个事务里改成新编码，保存前会列出清单请你确认。审计和路由决策历史保留原编码；规则 ID、评分组编码这类标识符不改。</div>
                                     <div class="subheading">C2 监管能力标签</div>
                                     <div class="tag-grid" id="tags"></div>
                                     <div class="notice">合作方能力标签在本页维护（原 C2

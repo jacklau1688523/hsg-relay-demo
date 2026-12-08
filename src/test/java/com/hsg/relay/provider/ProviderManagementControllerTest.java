@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,5 +46,36 @@ class ProviderManagementControllerTest {
                 .andExpect(jsonPath("$.error").value("合作方不存在"));
         mvc.perform(delete("/api/provider-management/PROV-API").param("version", version)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("合作方不存在"));
+    }
+
+    // 改编码：请求仍提交到旧编码的地址、编码在请求体里；rename-impact 只计数，新编码不可用时 400 + error
+    @Test
+    void renameGoesThroughTheOldCodeAddressAndReportsImpactAsCounts() throws Exception {
+        var created = service.create(new ProviderManagementService.Input("PROV-API", "测试合作方", "OTHER_BANK", "NOT_LIVE", "API", true, 20,
+                null, null, null, null, null, List.of("LOCAL_CLEARING"), null));
+        String version = String.valueOf(created.provider().version);
+
+        mvc.perform(get("/api/provider-management/PROV-API/rename-impact").param("to", "PROV-API2")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.capabilities").value(1)).andExpect(jsonPath("$.appetites").value(0)).andExpect(jsonPath("$.reaches").value(0));
+        mvc.perform(get("/api/provider-management/PROV-API/rename-impact").param("to", "PROV-T1")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("合作方编码已存在"));
+        mvc.perform(get("/api/provider-management/PROV-API/rename-impact").param("to", "TREASURY")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("合作方编码不能为 TREASURY：它在外汇窗口里代表司库，不属于任何一家合作方"));
+        mvc.perform(get("/api/provider-management/PROV-API/rename-impact")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/provider-management/PROV-MISSING/rename-impact").param("to", "PROV-API2")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("合作方不存在"));
+
+        mvc.perform(put("/api/provider-management/PROV-API").contentType(MediaType.APPLICATION_JSON).content("""
+                {"code":"PROV-API2","name":"测试合作方","providerType":"OTHER_BANK","status":"NOT_LIVE","channel":"API","fundingCheckEnabled":true,
+                 "priority":20,"bic":null,"nostroAccount":null,"glCode":null,"relationshipOwner":null,"appetiteReviewDate":null,
+                 "capabilityTags":["LOCAL_CLEARING"],"version":%s}
+                """.formatted(version))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.provider.code").value("PROV-API2"))
+                .andExpect(jsonPath("$.provider.version").value(Integer.parseInt(version) + 1));
+
+        mvc.perform(get("/api/provider-management/PROV-API")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("合作方不存在"));
+        mvc.perform(get("/api/provider-management/PROV-API2")).andExpect(status().isOk()).andExpect(jsonPath("$.provider.code").value("PROV-API2"));
+        mvc.perform(get("/api/provider-management/PROV-API2/audit")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].operation").value("RENAME_SYNC")).andExpect(jsonPath("$[1].operation").value("RENAME"));
     }
 }

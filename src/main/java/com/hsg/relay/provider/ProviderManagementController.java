@@ -41,6 +41,12 @@ public class ProviderManagementController {
         return service.impact(code);
     }
 
+    /** 改编码会同步哪些引用（只计数，不改数据）：to 为新编码；新编码已被占用或是保留编码时返回 400。 */
+    @GetMapping("/{code}/rename-impact")
+    public ProviderRenameService.Synced renameImpact(@PathVariable String code, @RequestParam String to) {
+        return service.renameImpact(code, to);
+    }
+
     @DeleteMapping("/{code}")
     public Map<String, Object> delete(@PathVariable String code, @RequestParam(required = false) Long version) {
         service.delete(code, version);
