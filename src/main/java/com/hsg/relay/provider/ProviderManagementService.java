@@ -32,6 +32,9 @@ public class ProviderManagementService {
     private static final ZoneId HK = ZoneId.of("Asia/Hong_Kong");
     private static final Set<String> TYPES = Set.of("TIER1_BANK", "OTHER_BANK", "HEAD_OFFICE", "FINTECH", "NETWORK");
     private static final Set<String> CHANNELS = Set.of("SWIFT", "API", "FILE", "MANUAL", "BOOK");
+    // 合作方编码：1–16 位大写字母、数字、下划线或短横线。新增和改编码同一口径；编辑页输入框的 maxlength / pattern 与此一致
+    static final String CODE_PATTERN = "[A-Z0-9_-]{1,16}";
+    static final String CODE_MESSAGE = "合作方编码须为1–16位大写字母、数字、下划线或短横线";
 
     public ProviderManagementService(ProviderRepository p, AppetiteRepository a, RoutingService r, C2Service c, RuleAuditRepository au, ObjectMapper j,
                                      ProviderRestrictionRepository rs, ProviderCapabilityRepository cp, ProviderUsageRepository u,
@@ -156,8 +159,8 @@ public class ProviderManagementService {
 
     /** 新增、修改、改编码共用的表单校验；通过之前不写任何数据。 */
     private void validate(Input in) {
-        if (in == null || in.code() == null || !in.code().matches("[A-Z0-9_-]{1,12}"))
-            throw new IllegalArgumentException("合作方编码须为1–12位大写字母、数字、下划线或短横线");
+        if (in == null || in.code() == null || !in.code().matches(CODE_PATTERN))
+            throw new IllegalArgumentException(CODE_MESSAGE);
         if (blank(in.name()) || in.name().trim().length() > 80)
             throw new IllegalArgumentException("合作方名称必填，最长80字符");
         if (in.providerType() == null || !TYPES.contains(in.providerType()))

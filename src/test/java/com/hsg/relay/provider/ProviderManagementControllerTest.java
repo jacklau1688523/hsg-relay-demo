@@ -78,4 +78,35 @@ class ProviderManagementControllerTest {
         mvc.perform(get("/api/provider-management/PROV-API2/audit")).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].operation").value("RENAME_SYNC")).andExpect(jsonPath("$[1].operation").value("RENAME"));
     }
+
+    // 编码最长 16 位：新增和改编码（rename-impact / PUT）都收 16 位，17 位返回 400 + error
+    @Test
+    void sixteenCharacterCodesAreAcceptedAndLongerOnesAreRejected() throws Exception {
+        String sixteen = "PROV-12345678901", target = "PROV-ABCDEFGHIJK", seventeen = "PROV-123456789012";
+        String body = """
+                {"code":"%s","name":"测试合作方","providerType":"OTHER_BANK","status":"NOT_LIVE","channel":"API","fundingCheckEnabled":true,
+                 "priority":20,"bic":null,"nostroAccount":null,"glCode":null,"relationshipOwner":null,"appetiteReviewDate":null,
+                 "capabilityTags":["LOCAL_CLEARING"],"version":%s}
+                """;
+        mvc.perform(post("/api/provider-management").contentType(MediaType.APPLICATION_JSON).content(body.formatted(sixteen, "null")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.provider.code").value(sixteen));
+        // 改编码要带页面加载时的版本号
+        String version = String.valueOf(service.get(sixteen).provider().version);
+
+        mvc.perform(get("/api/provider-management/" + sixteen + "/rename-impact").param("to", target)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.capabilities").value(1));
+        mvc.perform(get("/api/provider-management/" + sixteen + "/rename-impact").param("to", seventeen)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("合作方编码须为1–16位大写字母、数字、下划线或短横线"));
+        mvc.perform(post("/api/provider-management").contentType(MediaType.APPLICATION_JSON).content(body.formatted(seventeen, "null")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("合作方编码须为1–16位大写字母、数字、下划线或短横线"));
+        mvc.perform(put("/api/provider-management/" + sixteen).contentType(MediaType.APPLICATION_JSON).content(body.formatted(seventeen, version)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("合作方编码须为1–16位大写字母、数字、下划线或短横线"));
+
+        mvc.perform(put("/api/provider-management/" + sixteen).contentType(MediaType.APPLICATION_JSON).content(body.formatted(target, version)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.provider.code").value(target));
+        mvc.perform(get("/api/provider-management/" + sixteen)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/provider-management/" + target)).andExpect(status().isOk()).andExpect(jsonPath("$.provider.code").value(target));
+    }
 }

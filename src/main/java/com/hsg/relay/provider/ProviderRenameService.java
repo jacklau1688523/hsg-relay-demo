@@ -120,8 +120,8 @@ public class ProviderRenameService {
     @Transactional(readOnly = true)
     public Synced impact(String from, String to) {
         if (from == null || !providers.existsById(from)) throw new IllegalArgumentException("合作方不存在");
-        if (to == null || !to.matches("[A-Z0-9_-]{1,12}"))
-            throw new IllegalArgumentException("合作方编码须为1–12位大写字母、数字、下划线或短横线");
+        if (to == null || !to.matches(ProviderManagementService.CODE_PATTERN))
+            throw new IllegalArgumentException(ProviderManagementService.CODE_MESSAGE);
         checkTarget(from, to);
         return rows(from, null).plus(documents(from, to, false));
     }

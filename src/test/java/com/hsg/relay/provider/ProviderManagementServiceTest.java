@@ -474,17 +474,66 @@ class ProviderManagementServiceTest {
         long version = v.provider().version, revision = routing.config().revision();
         assertThatThrownBy(() -> service.update("PROV-T1", input("PROV-HO", "LIVE", "SWIFT", "CHASUS33", 12, v.capabilityTags(), version))).hasMessageContaining("已存在");
         assertThatThrownBy(() -> service.update("PROV-T1", input("TREASURY", "LIVE", "SWIFT", "CHASUS33", 12, v.capabilityTags(), version))).hasMessageContaining("TREASURY");
-        assertThatThrownBy(() -> service.update("PROV-T1", input("prov-new", "LIVE", "SWIFT", "CHASUS33", 12, v.capabilityTags(), version))).hasMessageContaining("1–12位");
+        assertThatThrownBy(() -> service.update("PROV-T1", input("prov-new", "LIVE", "SWIFT", "CHASUS33", 12, v.capabilityTags(), version))).hasMessageContaining("1–16位");
         assertThatThrownBy(() -> service.update("PROV-T1", input("PROV-T1X", "LIVE", "SWIFT", "CHASUS33", 12, v.capabilityTags(), version + 1))).hasMessageContaining("版本");
         assertThatThrownBy(() -> service.renameImpact("PROV-T1", "PROV-HO")).hasMessageContaining("已存在");
         assertThatThrownBy(() -> service.renameImpact("PROV-T1", "TREASURY")).hasMessageContaining("TREASURY");
-        assertThatThrownBy(() -> service.renameImpact("PROV-T1", "PROV T1")).hasMessageContaining("1–12位");
+        assertThatThrownBy(() -> service.renameImpact("PROV-T1", "PROV T1")).hasMessageContaining("1–16位");
         assertThatThrownBy(() -> service.renameImpact("PROV-MISSING", "PROV-T1X")).hasMessageContaining("不存在");
         assertThat(providers.existsById("PROV-T1")).isTrue();
         assertThat(providers.existsById("PROV-T1X")).isFalse();
         assertThat(capabilities.findByProviderCode("PROV-T1")).hasSize(v.capabilityTags().size());
         assertThat(routing.config().revision()).isEqualTo(revision);
         assertThat(audit.findAll()).noneMatch(a -> a.operation.equals("RENAME"));
+    }
+
+    // 编码最长 16 位：新增和改编码同一口径；16 位编码在每一类引用里都放得下
+    @Test
+    void codeMayBeUpTo16CharactersForCreateAndRename() throws Exception {
+        String sixteen = "PROV-12345678901", target = "PROV-ABCDEFGHIJK", seventeen = "PROV-123456789012";
+        assertThat(sixteen).hasSize(16);
+        assertThat(target).hasSize(16);
+        assertThat(seventeen).hasSize(17);
+        // 新增：16 位可以建立，能力标签行按新编码落库；17 位拒绝
+        var v = service.create(input(sixteen, "NOT_LIVE", "API", null, 20, List.of("LOCAL_CLEARING"), null));
+        assertThat(v.provider().code).isEqualTo(sixteen);
+        assertThat(capabilities.findByProviderCode(sixteen)).hasSize(1);
+        assertThat(service.history(sixteen).stream().filter(a -> a.objectType.equals("PROVIDER")).map(a -> a.objectId + " " + a.operation).toList())
+                .containsExactly(sixteen + " CREATE");
+        assertThatThrownBy(() -> service.create(input(seventeen, "NOT_LIVE", "API", null, 20, List.of(), null))).hasMessageContaining("1–16位");
+        assertThat(providers.existsById(seventeen)).isFalse();
+        // 改编码：挂满引用的合作方改成 16 位编码，每一类引用都改到新编码名下（列宽不够会在这里报错）
+        long version = referenceEverywhere();
+        assertThat(service.renameImpact("PROV-REN", target)).isEqualTo(new ProviderRenameService.Synced(1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, 2, 2, 6));
+        var renamed = service.update("PROV-REN", input(target, "NOT_LIVE", "API", null, 20, List.of("LOCAL_CLEARING"), version));
+        assertThat(renamed.provider().code).isEqualTo(target);
+        assertThat(providers.existsById("PROV-REN")).isFalse();
+        assertThat(capabilities.findByProviderCode(target)).hasSize(1);
+        assertThat(appetites.findByProviderCode(target)).hasSize(2);
+        assertThat(restrictions.findByProviderCode(target)).hasSize(1);
+        assertThat(usages.findByProviderCode(target)).hasSize(1);
+        assertThat(exclusions.findAll()).filteredOn(x -> x.providerCode.equals(target)).hasSize(1);
+        assertThat(approvals.findAll()).filteredOn(x -> x.providerCode.equals(target)).hasSize(1);
+        assertThat(syncConfigs.existsById(target)).isTrue();
+        assertThat(snapshots.findByProviderCodeOrderByCurrencyAsc(target)).hasSize(1);
+        assertThat(snapshotHistory.findTop20ByProviderCodeOrderByIdDesc(target)).hasSize(1);
+        assertThat(syncLogs.findTop20ByProviderCodeOrderByIdDesc(target)).hasSize(1);
+        assertThat(reservations.findByPaymentIdAndProviderCodeAndNostroAccountIdAndCurrency("PAY-REN-1", target, "ACC-REN", "USD")).isPresent();
+        var c = routing.config().config();
+        assertThat(c.reaches()).filteredOn(r -> r.provider().equals(target)).hasSize(1);
+        assertThat(c.todayUsd()).containsKey(target);
+        assertThat(json.writeValueAsString(c)).doesNotContain("\"PROV-REN\"");
+        assertThat(scoreVersions.findByRuleCodeAndVersion("C5-REN", 1).orElseThrow().payloadJson).contains("\"" + target + "\"").doesNotContain("\"PROV-REN\"");
+        assertThat(c6Configs.findById("C6-REN").orElseThrow().draftJson).contains("\"providers\":[\"" + target + "\"]");
+        assertThat(service.history(target).stream().filter(a -> a.objectType.equals("PROVIDER")).map(a -> a.objectId + " " + a.operation).toList())
+                .containsExactly(target + " RENAME_SYNC", target + " RENAME", "PROV-REN CREATE");
+        // 17 位：预估和保存两处都拒绝，编码和配置不变
+        assertThatThrownBy(() -> service.renameImpact(target, seventeen)).hasMessageContaining("1–16位");
+        assertThatThrownBy(() -> service.update(target, input(seventeen, "NOT_LIVE", "API", null, 20, List.of("LOCAL_CLEARING"), renamed.provider().version)))
+                .hasMessageContaining("1–16位");
+        assertThat(providers.existsById(target)).isTrue();
+        assertThat(providers.existsById(seventeen)).isFalse();
+        assertThat(capabilities.findByProviderCode(target)).hasSize(1);
     }
 
     @Test
