@@ -4,6 +4,7 @@ import com.hsg.relay.c2.C2Service;
 import com.hsg.relay.c2.ProviderCapabilityRepository;
 import com.hsg.relay.domain.*;
 import com.hsg.relay.repo.*;
+import com.hsg.relay.routing.C4Service;
 import com.hsg.relay.routing.RoutingConfig;
 import com.hsg.relay.routing.RoutingService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,6 +41,8 @@ class ProviderManagementServiceTest {
     @Autowired
     ProviderCapabilityRepository capabilities;
     @Autowired
+    C4Service c4;
+    @Autowired
     ClientExclusionRepository exclusions;
     @Autowired
     CaseApprovalRepository approvals;
@@ -48,7 +51,22 @@ class ProviderManagementServiceTest {
     private static final ZoneId HK = ZoneId.of("Asia/Hong_Kong");
 
     ProviderManagementService.Input input(String code, String status, String channel, String bic, Integer priority, List<String> tags, Long version) {
-        return new ProviderManagementService.Input(code, "测试合作方", "OTHER_BANK", status, channel, true, priority, bic, "HSG-NOSTRO", "GL-001", "ops.owner", LocalDate.now(ZoneId.of("Asia/Hong_Kong")).plusDays(20), tags, version);
+        return input(code, status, channel, bic, true, priority, tags, version);
+    }
+
+    ProviderManagementService.Input input(String code, String status, String channel, String bic, boolean fundingCheckEnabled, Integer priority, List<String> tags, Long version) {
+        return new ProviderManagementService.Input(code, "测试合作方", "OTHER_BANK", status, channel, fundingCheckEnabled, priority, bic, "HSG-NOSTRO", "GL-001", "ops.owner", LocalDate.now(ZoneId.of("Asia/Hong_Kong")).plusDays(20), tags, version);
+    }
+
+    private static ProviderManagementService.Check check(ProviderManagementService.View v, String key) {
+        return v.checks().stream().filter(c -> c.key().equals(key)).findFirst().orElseThrow();
+    }
+
+    // 去掉路由配置里某合作方的全部余额行（「往来账余额与占用」）
+    private void removeBalanceRowsOf(String code) {
+        var cv = routing.config();
+        routing.saveConfig(new RoutingService.ConfigView(cv.revision(),
+                cv.config().withBalances(cv.config().balances().stream().filter(b -> !code.equals(b.provider())).toList())));
     }
 
     @Test
@@ -63,7 +81,36 @@ class ProviderManagementServiceTest {
 
     @Test
     void blocksLiveBeforeReferencesExist() {
-        assertThatThrownBy(() -> service.create(input("PROV-NEW", "LIVE", "API", null, 20, List.of(), null))).hasMessageContaining("上线条件").hasMessageContaining("业务覆盖").hasMessageContaining("手续费").hasMessageContaining("业务准入");
+        assertThatThrownBy(() -> service.create(input("PROV-NEW", "LIVE", "API", null, 20, List.of(), null))).hasMessageContaining("上线条件").hasMessageContaining("业务覆盖").hasMessageContaining("手续费").hasMessageContaining("业务准入").hasMessageContaining("头寸资金");
+    }
+
+    @Test
+    void fundingCheckNeedsABalanceRowOnlyWhenTheFundingSwitchIsOn() {
+        // 种子数据：PROV-W 的资金校验开关是关的，有 USD / AUD / SGD / KRW 四条余额行
+        assertThat(check(service.get("PROV-W"), "funding").passed()).isTrue();
+        removeBalanceRowsOf("PROV-W");
+        var v = service.get("PROV-W");
+        assertThat(v.checks()).extracting(ProviderManagementService.Check::label)
+                .containsExactly("业务覆盖", "手续费", "业务准入", "头寸资金", "nostro 账号", "SWIFT BIC");
+        assertThat(check(v, "funding").passed()).isTrue();
+        // 打开资金校验开关：没有余额行就不齐备
+        v = service.update("PROV-W", input("PROV-W", "NOT_LIVE", "API", null, true, 20, v.capabilityTags(), v.provider().version));
+        assertThat(check(v, "funding").passed()).isFalse();
+        // 在「往来账余额与占用」里补一条余额行后齐备
+        c4.save(new C4Service.Save(routing.config().revision(), null, new RoutingConfig.Balance("PROV-W", "USD", new BigDecimal("1000"), BigDecimal.ZERO)));
+        assertThat(check(service.get("PROV-W"), "funding").passed()).isTrue();
+    }
+
+    @Test
+    void liveRequiresFundingPositionWhenTheFundingSwitchIsOn() {
+        removeBalanceRowsOf("PROV-W");
+        var v = service.get("PROV-W");
+        // 其它条件齐备、只缺余额行：资金校验开启时拒绝保存为 LIVE，原因只列出「头寸资金」
+        assertThatThrownBy(() -> service.update("PROV-W", input("PROV-W", "LIVE", "API", null, true, 20, v.capabilityTags(), v.provider().version)))
+                .hasMessage("上线条件未齐备：头寸资金");
+        // 资金校验关闭时不要求余额行
+        var saved = service.update("PROV-W", input("PROV-W", "LIVE", "API", null, false, 20, v.capabilityTags(), v.provider().version));
+        assertThat(check(saved, "funding").passed()).isTrue();
     }
 
     @Test

@@ -1,21 +1,23 @@
 'use strict';
 // 合作方新增 / 编辑：/provider-edit.html 为新增，/provider-edit.html?code=合作方编码 为编辑。
 // 列表在 /providers.html，准入、MTD、客户排除、审批和合作方限制在 /provider-detail.html 维护；共用接口与字典在 provider-common.js。
-const state = {tags: [], code: null, version: null, checks: []};
+const state = {tags: [], code: null, version: null, checks: [], balanceCurrencies: []};
 const params = new URLSearchParams(location.search);
 const code = params.get('code');
 
-// 新增时尚无接口返回的 checks：五项都按未通过展示，其中 nostro 账号 / BIC 随表单实时重算
+// 新增时尚无接口返回的 checks：六项都按未通过展示，其中头寸资金 / nostro 账号 / BIC 随表单实时重算
 function baseChecks() {
-    const labels = ['业务覆盖', '手续费', '业务准入', 'nostro 账号', 'SWIFT BIC'];
-    const details = ['至少一条启用覆盖行', '至少一条手续费配置', '至少一条当前生效准入行', '状态为 LIVE 时必填', 'SWIFT 通道需8或11位 BIC'];
-    return ['reach', 'fee', 'appetite', 'nostro', 'bic'].map((key, i) => ({key, label: labels[i], passed: false, detail: details[i]}));
+    const labels = ['业务覆盖', '手续费', '业务准入', '头寸资金', 'nostro 账号', 'SWIFT BIC'];
+    const details = ['至少一条启用覆盖行', '至少一条手续费配置', '至少一条当前生效准入行', '资金校验开启时至少一条往来账余额行', '状态为 LIVE 时必填', 'SWIFT 通道需8或11位 BIC'];
+    return ['reach', 'fee', 'appetite', 'funding', 'nostro', 'bic'].map((key, i) => ({key, label: labels[i], passed: false, detail: details[i]}));
 }
 
-// 上线准备检查：编辑时以接口返回的 checks 为底，按表单当前值重算 nostro 账号 / BIC；同时同步必填项和准入复核提示
+// 上线准备检查：编辑时以接口返回的 checks 为底，按表单当前值重算头寸资金 / nostro 账号 / BIC；同时同步必填项和准入复核提示。
+// 头寸资金看的是「往来账余额与占用」里这家合作方已保存的余额行（不在本表单维护，进入页面时取一次）：资金校验开关开启时至少一条，关闭时 C4 跳过、不要求
 function readiness() {
     const checks = state.checks.map(c => ({...c}));
     for (const c of checks) {
+        if (c.key === 'funding') c.passed = $('fundingCheckEnabled').value !== 'true' || state.balanceCurrencies.length > 0;
         if (c.key === 'nostro') c.passed = !!$('nostroAccount').value.trim();
         if (c.key === 'bic') c.passed = $('channel').value !== 'SWIFT' || /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test($('bic').value.trim());
     }
@@ -61,11 +63,14 @@ async function show() {
     $('pageError').textContent = '';
     $('loading').hidden = false;
     try {
-        const [tags, view] = await Promise.all([
+        const [tags, view, balances] = await Promise.all([
             api('/c2/capability-tags'),
-            code ? api(`/provider-management/${encodeURIComponent(code)}`) : null
+            code ? api(`/provider-management/${encodeURIComponent(code)}`) : null,
+            code ? api('/c4/balances') : null
         ]);
         state.tags = tags;
+        // 「往来账余额与占用」里这家合作方已保存的余额行（新增时尚不存在合作方，自然没有）
+        state.balanceCurrencies = (balances?.rows || []).map(r => r.balance).filter(b => b.provider === code).map(b => b.currency);
         $('providerType').innerHTML = options(types, 'OTHER_BANK');
         $('loading').hidden = true;
         $('editor').classList.remove('hidden');
@@ -77,7 +82,7 @@ async function show() {
     }
 }
 
-for (const key of ['nostroAccount', 'channel', 'status', 'bic', 'relationshipOwner', 'appetiteReviewDate']) $(key).addEventListener('input', readiness);
+for (const key of ['nostroAccount', 'channel', 'status', 'bic', 'relationshipOwner', 'appetiteReviewDate', 'fundingCheckEnabled']) $(key).addEventListener('input', readiness);
 
 $('providerForm').onsubmit = async e => {
     e.preventDefault();

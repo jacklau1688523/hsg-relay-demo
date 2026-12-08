@@ -692,7 +692,8 @@ $('balancesView').addEventListener('click', async e => {
     const row=balanceListing.rows.find(r=>r.index===Number(remove.dataset.balanceDelete)&&r.balance.provider===code);
     if (!row || !confirm(`确定删除 ${code} / ${row.balance.currency} 的余额行？删除后该币种可用头寸按 0 计。`)) return;
     remove.disabled=true;
-    try { await api('/c4/balances/delete',{method:'POST',body:JSON.stringify({revision:balanceListing.revision,index:row.index})});markChanged();balanceGood=`已删除 ${row.balance.currency} 余额行。`;await activate('balances',true); }
+    // 余额行决定上线准备检查的「头寸资金」：保存 / 删除后整体静默重读（与限制页签一致），右侧的检查清单跟着刷新
+    try { await api('/c4/balances/delete',{method:'POST',body:JSON.stringify({revision:balanceListing.revision,index:row.index})});markChanged();balanceGood=`已删除 ${row.balance.currency} 余额行。`;await show(true); }
     catch(error){$('balancePageError').textContent=error.message;remove.disabled=false;}
 });
 $('balancesView').addEventListener('submit', async e => {
@@ -714,7 +715,7 @@ $('balancesView').addEventListener('submit', async e => {
     error.textContent='';
     if(values.balance===''||values.reserved===''||!Number.isFinite(Number(values.balance))||!Number.isFinite(Number(values.reserved))||Number(values.balance)<0||Number(values.reserved)<0){error.textContent='余额与占用必须为非负数字';return;}
     const save=form.querySelector('[type="submit"]');save.disabled=true;
-    try { await api('/c4/balances',{method:'PUT',body:JSON.stringify({revision:balanceListing.revision,index:previous?.index??null,balance:{provider:code,currency:values.currency,balance:Number(values.balance),reserved:Number(values.reserved)}})});markChanged();balanceGood=`${values.currency} 余额与占用已保存。`;await activate('balances',true); }
+    try { await api('/c4/balances',{method:'PUT',body:JSON.stringify({revision:balanceListing.revision,index:previous?.index??null,balance:{provider:code,currency:values.currency,balance:Number(values.balance),reserved:Number(values.reserved)}})});markChanged();balanceGood=`${values.currency} 余额与占用已保存。`;await show(true); }
     catch(failure){error.textContent=failure.message;save.disabled=false;}
 });
 $('reachesView').addEventListener('change',e=>{if(e.target.name==='bankScope')syncReachBics();});

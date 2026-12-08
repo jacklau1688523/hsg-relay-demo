@@ -74,13 +74,17 @@ public class ProviderManagementService {
         return providers.findById(code).orElseThrow(() -> new IllegalArgumentException("合作方不存在"));
     }
 
+    // 上线准备检查，同时是保存为 LIVE 的前置条件（见 save）：覆盖、手续费、余额行取自路由配置，准入行取自准入表，往来账号 / BIC 取自合作方本身
     private List<Check> checks(Provider p) {
         var cfg = routing.config().config();
         LocalDateTime now = LocalDateTime.now(HK);
+        // 头寸资金：C4 按「往来账余额与占用」里的余额行取这个合作方的头寸（没有余额行按 0 计）；资金校验开关关闭的合作方 C4 直接跳过，不要求余额行
+        boolean funded = !p.fundingCheckEnabled || cfg.balances().stream().anyMatch(b -> b.provider().equals(p.code));
         return List.of(
                 new Check("reach", "业务覆盖", cfg.reaches().stream().anyMatch(r -> r.provider().equals(p.code) && r.active()), "至少一条启用覆盖行"),
                 new Check("fee", "手续费", cfg.fees().stream().anyMatch(f -> f.provider().equals(p.code)), "至少一条手续费配置"),
                 new Check("appetite", "业务准入", appetites.findAll().stream().anyMatch(a -> a.providerCode.equals(p.code) && a.enabled && a.effectiveFrom != null && !now.isBefore(a.effectiveFrom) && (a.effectiveTo == null || now.isBefore(a.effectiveTo))), "至少一条当前生效的准入行"),
+                new Check("funding", "头寸资金", funded, "资金校验开启时至少一条往来账余额行"),
                 new Check("nostro", "nostro 账号", !blank(p.nostroAccount), "状态为 LIVE 时必填"),
                 new Check("bic", "SWIFT BIC", !"SWIFT".equals(p.channel) || validBic(p.bic), "SWIFT 通道需8或11位 BIC"));
     }
