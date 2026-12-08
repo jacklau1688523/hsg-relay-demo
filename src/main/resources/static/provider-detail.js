@@ -233,13 +233,16 @@ function renderAudit(data) {
 
 let balanceListing = null, balanceGood = '';
 const balanceMoney = value => Number(value).toLocaleString('en-US', {maximumFractionDigits: 2});
+// 余额行只维护一个金额「可用余额」（原「账户余额 − 未记账占用」两项合并）：已保存的行按 balance − reserved 取值；接口字段不变，保存时 balance＝可用余额、reserved 固定为 0。
+// 按 6 位小数取整，去掉浮点减法的误差（如 0.3 − 0.1）
+const balanceAvailable = b => Number((Number(b.balance) - Number(b.reserved)).toFixed(6));
 function renderBalances(data) {
     balanceListing = data;
     const rows = data.rows.filter(row => row.balance.provider === code);
     const funding = data.fundingSwitches.find(item => item.code === code);
     $('balancesView').innerHTML = `<div class="rulebar"><div><h2 style="margin:0">${esc(code)} · 往来账余额与占用</h2><div class="muted">配置版本 ${data.revision} · 资金校验开关 ${funding?.fundingCheckEnabled ? 'ON' : 'OFF'}（基础信息中维护）</div></div><button type="button" class="btn" data-balance-new>＋ 新增余额行</button></div>`
-      + `<div class="tablewrap"><table><thead><tr><th>币种</th><th>账户余额</th><th>未记账占用</th><th>可用头寸</th><th>操作</th></tr></thead><tbody>${rows.map(row => {const b=row.balance, available=Number(b.balance)-Number(b.reserved);return `<tr><td>${esc(b.currency)}</td><td>${esc(balanceMoney(b.balance))}</td><td>${esc(balanceMoney(b.reserved))}</td><td>${esc(balanceMoney(available))}</td><td><button type="button" class="btn secondary tiny" data-balance-edit="${row.index}">编辑</button> <button type="button" class="btn secondary tiny" data-balance-delete="${row.index}">删除</button></td></tr>`;}).join('')||'<tr><td colspan="5">该合作方暂无往来账余额行。</td></tr>'}</tbody></table></div>`
-      + `<div class="notice">上表为历史人工维护数据；自动同步快照独立保存。BOOKED 余额扣除未记账占用，AVAILABLE 口径不重复扣减。</div>`
+      + `<div class="tablewrap"><table><thead><tr><th>币种</th><th>可用余额</th><th>操作</th></tr></thead><tbody>${rows.map(row => {const b=row.balance;return `<tr><td>${esc(b.currency)}</td><td>${esc(balanceMoney(balanceAvailable(b)))}</td><td><button type="button" class="btn secondary tiny" data-balance-edit="${row.index}">编辑</button> <button type="button" class="btn secondary tiny" data-balance-delete="${row.index}">删除</button></td></tr>`;}).join('')||'<tr><td colspan="3">该合作方暂无往来账余额行。</td></tr>'}</tbody></table></div>`
+      + `<div class="notice">上表为人工维护的可用余额（账户余额与未记账占用合并为一项），同一合作方同一币种一行；自动同步快照独立保存。历史行里已有的未记账占用已折算进可用余额（BOOKED 口径扣除，AVAILABLE 口径不重复扣减），编辑保存后只保留可用余额。</div>`
       // 头寸同步配置与人工录入银行余额快照两个表单已去掉（两个页面都不再提供入口，接口保留），这里只读展示同步结果
       + `<div class="panel" style="margin-top:16px;background:#f8fbff"><h2>Nostro 头寸快照</h2>
         <div class="muted">最近同步：${esc(data.nostro.config.lastSyncAt||'从未')} · ${esc(data.nostro.config.lastSyncStatus||'NEVER')} · ${esc(data.nostro.config.lastSyncError||'无错误')}。DEMO_ROUTING_CONFIG 仅供演示，正式环境须接入真实适配器。</div>
@@ -255,7 +258,8 @@ function renderBalances(data) {
 function renderBalanceForm(row = null) {
     const currencies=[...new Set([...(balanceListing?.currencies||[]),row?.balance.currency])].filter(Boolean).sort();
     $('balanceFormPanel').dataset.index=row?.index ?? '';
-    $('balanceFormPanel').innerHTML=`<form id="providerBalanceForm" class="panel" style="background:#f8fbff" novalidate><h2 style="margin:0 0 12px">${row ? '编辑' : '新增'}往来账余额 · ${esc(code)}</h2><div class="layout3"><div class="field"><label>币种 *</label><select name="currency">${currencies.map(currency=>`<option value="${esc(currency)}"${currency===(row?.balance.currency||'USD')?' selected':''}>${esc(currency)}</option>`).join('')}</select></div><div class="field"><label>账户余额 *</label><input name="balance" type="number" min="0" step="0.01" value="${esc(row?.balance.balance??'0')}" required></div><div class="field"><label>未记账占用 *</label><input name="reserved" type="number" min="0" step="0.01" value="${esc(row?.balance.reserved??'0')}" required></div></div><div id="balanceFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存余额</button>${row?'<button type="button" class="btn secondary" data-balance-cancel>取消编辑</button>':''}</div></form>`;
+    // 表单只有「可用余额」一个金额：编辑时带出已保存行的 balance − reserved，保存后该行变为 balance＝可用余额、reserved＝0
+    $('balanceFormPanel').innerHTML=`<form id="providerBalanceForm" class="panel" style="background:#f8fbff" novalidate><h2 style="margin:0 0 12px">${row ? '编辑' : '新增'}往来账余额 · ${esc(code)}</h2><div class="layout2"><div class="field"><label>币种 *</label><select name="currency">${currencies.map(currency=>`<option value="${esc(currency)}"${currency===(row?.balance.currency||'USD')?' selected':''}>${esc(currency)}</option>`).join('')}</select></div><div class="field"><label>可用余额 *</label><input name="available" type="number" min="0" step="0.01" value="${esc(row?balanceAvailable(row.balance):'0')}" required></div></div><div id="balanceFormError" class="err" role="alert"></div><div class="actions" style="margin-top:12px"><button type="submit" class="btn">保存余额</button>${row?'<button type="button" class="btn secondary" data-balance-cancel>取消编辑</button>':''}</div></form>`;
     openTabEditor('balanceFormPanel');
 }
 
@@ -670,7 +674,7 @@ $('balancesView').addEventListener('click', async e => {
     const remove=e.target.closest('[data-balance-delete]');
     if (!remove) return;
     const row=balanceListing.rows.find(r=>r.index===Number(remove.dataset.balanceDelete)&&r.balance.provider===code);
-    if (!row || !confirm(`确定删除 ${code} / ${row.balance.currency} 的余额行？删除后该币种可用头寸按 0 计。`)) return;
+    if (!row || !confirm(`确定删除 ${code} / ${row.balance.currency} 的余额行？删除后该币种可用余额按 0 计。`)) return;
     remove.disabled=true;
     // 余额行决定上线准备检查的「头寸资金」：保存 / 删除后整体静默重读（与限制页签一致），右侧的检查清单跟着刷新
     try { await api('/c4/balances/delete',{method:'POST',body:JSON.stringify({revision:balanceListing.revision,index:row.index})});markChanged();balanceGood=`已删除 ${row.balance.currency} 余额行。`;await show(true); }
@@ -683,9 +687,10 @@ $('balancesView').addEventListener('submit', async e => {
     const index=$('balanceFormPanel').dataset.index;
     const previous=index===''?null:balanceListing.rows.find(r=>r.index===Number(index)&&r.balance.provider===code);
     error.textContent='';
-    if(values.balance===''||values.reserved===''||!Number.isFinite(Number(values.balance))||!Number.isFinite(Number(values.reserved))||Number(values.balance)<0||Number(values.reserved)<0){error.textContent='余额与占用必须为非负数字';return;}
+    if(values.available===''||!Number.isFinite(Number(values.available))||Number(values.available)<0){error.textContent='可用余额必须为非负数字';return;}
     const save=form.querySelector('[type="submit"]');save.disabled=true;
-    try { await api('/c4/balances',{method:'PUT',body:JSON.stringify({revision:balanceListing.revision,index:previous?.index??null,balance:{provider:code,currency:values.currency,balance:Number(values.balance),reserved:Number(values.reserved)}})});markChanged();balanceGood=`${values.currency} 余额与占用已保存。`;await show(true); }
+    // 可用余额写入余额行的 balance，reserved 固定为 0：接口与 C4 的计算（可用＝balance − reserved）不变
+    try { await api('/c4/balances',{method:'PUT',body:JSON.stringify({revision:balanceListing.revision,index:previous?.index??null,balance:{provider:code,currency:values.currency,balance:Number(values.available),reserved:0}})});markChanged();balanceGood=`${values.currency} 可用余额已保存。`;await show(true); }
     catch(failure){error.textContent=failure.message;save.disabled=false;}
 });
 $('reachesView').addEventListener('change',e=>{if(e.target.name==='bankScope')syncReachBics();});
