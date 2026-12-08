@@ -45,7 +45,7 @@ function renderRows() {
   $('balanceRows').innerHTML=rows.map(s=>{
     const {value,warning,detail}=availableOf(s,now);
     const amount=value==null?warning:money(value);
-    return `<tr><td><b>${esc(s.providerCode)}</b><br>${esc(s.nostroAccountId)}</td><td>${esc(s.currency)}</td><td class="${value!=null&&value<0?'neg':''}" title="${esc(detail)}">${esc(amount)}${value!=null&&warning?`<br><small class="bad">${esc(warning)}</small>`:''}</td><td><button type="button" class="btn secondary tiny" data-sync="${esc(s.providerCode)}">立即同步</button> <a href="/provider-detail.html?code=${encodeURIComponent(s.providerCode)}&tab=balances">配置 ↗</a></td></tr>`;
+    return `<tr><td><b>${esc(s.providerCode)}</b><br>${esc(s.nostroAccountId)}</td><td>${esc(s.currency)}</td><td class="${value!=null&&value<0?'neg':''}" title="${esc(detail)}">${esc(amount)}${value!=null&&warning?`<br><small class="bad">${esc(warning)}</small>`:''}</td><td><button type="button" class="btn secondary tiny" data-sync="${esc(s.providerCode)}">立即同步</button></td></tr>`;
   }).join('')||'<tr><td colspan="4">暂无头寸快照。</td></tr>';
 }
 async function refresh() {
